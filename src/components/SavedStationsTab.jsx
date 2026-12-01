@@ -23,6 +23,7 @@ import {
 import { speechService } from '../services/speechService';
 import { soundEffects } from '../services/soundEffects';
 import { getStationAccessInfo, APP_VERSION, APP_BUILD_LABEL } from '../utils/stationStatus';
+import { EvSurvivalGuide } from './EvSurvivalGuide';
 import {
   searchLocalThailandPlaces,
   searchOnlineThailandPlaces,
@@ -286,7 +287,7 @@ export function SavedStationsTab({ stations, userLocation, onSelect, onNavigate,
             <span>สายด่วนฉุกเฉินและสถานีโปรด</span>
           </h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            ศูนย์ช่วยเหลือตู้ชาร์จ 12 ค่าย สถานีที่บันทึกไว้ และระบบอัปเดตสด
+            คู่มือฉุกเฉิน JAECOO 5 EV ออฟไลน์ สายด่วน 12 ค่าย สถานีโปรด และอัปเดตสด
           </p>
         </div>
       </div>
@@ -294,7 +295,7 @@ export function SavedStationsTab({ stations, userLocation, onSelect, onNavigate,
       {/* Segmented Sub-Menu */}
       <div className="grid grid-cols-3 gap-1.5 p-1.5 rounded-2xl bg-slate-900/95 border border-slate-800 text-xs">
         {[
-          { id: 'emergency', label: 'สายด่วน 12 ค่าย', icon: PhoneCall },
+          { id: 'emergency', label: 'คู่มือ / สายด่วน', icon: PhoneCall },
           { id: 'saved', label: `สถานีโปรด (${favoriteStations.length})`, icon: Bookmark },
           { id: 'ota', label: 'อัปเดต / สำรองข้อมูล', icon: RefreshCw }
         ].map((tab) => {
@@ -321,9 +322,11 @@ export function SavedStationsTab({ stations, userLocation, onSelect, onNavigate,
         </div>
       )}
 
-      {/* SUB-MENU 1: 12-Brand Emergency Call Center Hub */}
+      {/* SUB-MENU 1: Offline JAECOO 5 EV Survival Pocket Guide + 12-Brand Emergency Call Center Hub */}
       {activeSubMenu === 'emergency' && (
-        <div className="space-y-3.5 animate-fade-in">
+        <div className="space-y-4 animate-fade-in">
+          <EvSurvivalGuide />
+
           <div className="p-4 rounded-3xl bg-gradient-to-br from-[#1d1422] to-[#0d101b] border border-rose-500/35 space-y-3 shadow-xl">
             <div>
               <h3 className="text-sm font-extrabold text-white flex items-center gap-2">
@@ -633,8 +636,8 @@ export function SavedStationsTab({ stations, userLocation, onSelect, onNavigate,
                 <span className="text-slate-400 font-semibold">{APP_BUILD_LABEL}</span>
               </div>
               <ul className="text-slate-300 space-y-0.5 list-disc list-inside text-[11px]">
-                <li>ตารางวางแผนชาร์จทีละขา (Leg-by-Leg Multi-Stop SoC) คำนวณ % แบต เวลาชาร์จ และ ETA ต่อเนื่องทุกจุดแวะ</li>
-                <li>ปุ่มสลับตู้สำรอง (Plan B) ประจำแต่ละขา เผื่อตู้หลักคิวยาว/เสีย กดสลับแผนหรือนำทางได้ทันทีใน 1 คลิก</li>
+                <li>คู่มือแก้ปัญหาเฉพาะหน้า JAECOO 5 EV แบบออฟไลน์ 6 เหตุการณ์สำคัญ พร้อมปุ่ม AI อ่านขั้นตอนให้ฟัง</li>
+                <li>ตารางวางแผนชาร์จทีละขา (Leg-by-Leg Multi-Stop SoC) + ปุ่มสลับตู้สำรอง Plan B 1 คลิก</li>
                 <li>ตัวคำนวณเวลาถึงปลายทางจริง (Live ETA) + ตัวเลือกเวลาออกรถให้ตรงช่วง Off-Peak (4.70 บ./kWh)</li>
                 <li>โหมดฉุกเฉิน SOS แบตใกล้หมด, แผนที่ดาวเทียมจริง Esri ฟรี 100%, แท็กประจำตู้ และคำนวณคุ้มทุน TOU</li>
               </ul>

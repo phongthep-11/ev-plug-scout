@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ev-plug-scout-ota-v1';
+const CACHE_NAME = 'ev-plug-scout-ota-v2';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -18,16 +18,20 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// Network-First Strategy: Always pull latest OTA update when online, fallback to cache when offline
+// Network-First Strategy for same-origin app assets: Always pull latest OTA when online, instant offline fallback when signal drops
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+  const reqUrl = event.request.url || '';
+  if (!reqUrl.startsWith(self.location.origin)) return;
   event.respondWith(
     fetch(event.request)
       .then((response) => {
-        const resClone = response.clone();
-        caches.open(CACHE_NAME).then((cache) => {
-          cache.put(event.request, resClone);
-        });
+        if (response && response.ok) {
+          const resClone = response.clone();
+          caches.open(CACHE_NAME).then((cache) => {
+            cache.put(event.request, resClone);
+          });
+        }
         return response;
       })
       .catch(() => caches.match(event.request))

@@ -1,7 +1,7 @@
 // Smart Occupancy, Booking Policy & Real-Time Tariff Analyzer for Thai EV Charging Networks
 
-export const APP_VERSION = 'v3.5.0';
-export const APP_BUILD_LABEL = 'Multi-Stop SoC ทีละขา + ตู้สำรอง Plan B • 119+ สถานี';
+export const APP_VERSION = 'v3.6.0';
+export const APP_BUILD_LABEL = 'คู่มือฉุกเฉินออฟไลน์ JAECOO 5 EV • 119+ สถานี';
 
 const WALK_IN_PURE_PROVIDERS = [
   'PEA VOLTA',
