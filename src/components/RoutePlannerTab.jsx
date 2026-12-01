@@ -25,10 +25,17 @@ import {
   Clock,
   Moon,
   RefreshCw,
-  BatteryCharging
+  BatteryCharging,
+  ExternalLink
 } from 'lucide-react';
 import { NATIONWIDE_STATIONS } from '../data/stations';
-import { getStationAccessInfo, stationMatchesAmenity, isThailandOffPeakNow } from '../utils/stationStatus';
+import {
+  getStationAccessInfo,
+  stationMatchesAmenity,
+  isThailandOffPeakNow,
+  getFestivalQueueProfile,
+  getPreBookSlotAdvice
+} from '../utils/stationStatus';
 import { shareTextOrCopy } from '../utils/shareUtils';
 import {
   THAILAND_PLACES_DB,
@@ -120,10 +127,11 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
   const [waypointPlace, setWaypointPlace] = useState(null);
   const [waypointText, setWaypointText] = useState('');
 
-  // Speed, Round-Trip, Departure ETA Clock & Saved Trips
+  // Speed, Round-Trip, Festival Anti-Queue Mode, Departure ETA Clock & Saved Trips
   const [cruiseSpeedKmh, setCruiseSpeedKmh] = useState(110); // 90 | 110 | 120
   const [isRoundTrip, setIsRoundTrip] = useState(false);
-  const [departureMode, setDepartureMode] = useState('now'); // 'now' | 'early0530' | 'night2030' | 'custom'
+  const [festivalMode, setFestivalMode] = useState(false); // Holiday / Songkran / New Year Anti-Queue Mode
+  const [departureMode, setDepartureMode] = useState('now'); // 'now' | 'early0400' | 'early0530' | 'night2030' | 'night2130' | 'custom'
   const [customDepartTime, setCustomDepartTime] = useState('06:00');
   const [travelDayType, setTravelDayType] = useState('today'); // 'today' | 'weekend'
   const [nowClockMs, setNowClockMs] = useState(() => Date.now());
@@ -494,10 +502,14 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
     const baseNow = new Date(nowClockMs);
     const departDate = new Date(baseNow);
 
-    if (departureMode === 'early0530') {
+    if (departureMode === 'early0400') {
+      departDate.setHours(4, 0, 0, 0);
+    } else if (departureMode === 'early0530') {
       departDate.setHours(5, 30, 0, 0);
     } else if (departureMode === 'night2030') {
       departDate.setHours(20, 30, 0, 0);
+    } else if (departureMode === 'night2130') {
+      departDate.setHours(21, 30, 0, 0);
     } else if (departureMode === 'custom') {
       const [hh, mm] = String(customDepartTime || '06:00').split(':').map((n) => Number(n) || 0);
       departDate.setHours(hh, mm, 0, 0);
@@ -511,7 +523,9 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
     const batteryCap = routeCalculation.batteryCapacityKwh || 67.0;
     const effKmPerKwh = routeCalculation.effectiveKmPerKwh || 5.6;
     const kmPerPct = Math.max(1.5, (batteryCap * effKmPerKwh) / 100);
-    const RESERVE_PCT = 18;
+    // Festival Mode raises safety reserve to 30% so driver always has ~110km left to bail out of a packed queue!
+    const RESERVE_PCT = festivalMode ? 30 : 18;
+    const BASE_TARGET_PCT = festivalMode ? 75 : 80;
 
     const corridor = routeCalculation.allCorridorStops || [];
     const legs = [];
@@ -585,7 +599,7 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
         reachable = [forwardCandidates[0]];
       }
 
-      // Score candidates: prefer optimal highway spacing (~88% of comfort reach), 120kW+, free plugs, roofed if raining
+      // Score candidates: prefer optimal highway spacing (~88% of comfort reach), 120kW+, free plugs, roofed if raining, and hidden gems in Festival Mode
       const idealKm = Math.min(oneWayKm - 30, comfortMaxKm * 0.88);
       const scored = [...reachable].sort((a, b) => {
         const scoreFn = (st) => {
@@ -593,21 +607,22 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
           const kwBonus = Math.min(180, st.powerKw || 120) * 0.45;
           const freeBonus = (st.availablePlugs || 0) > 0 ? 35 : -20;
           const roofBonus = destWeather?.isRainy && st.isRoofed ? 30 : 0;
-          return kwBonus + freeBonus + roofBonus - distPenalty;
+          const holidayBonus = festivalMode ? getFestivalQueueProfile(st).holidayScoreBonus : 0;
+          return kwBonus + freeBonus + roofBonus + holidayBonus - distPenalty;
         };
         return scoreFn(b) - scoreFn(a);
       });
 
       const defaultStop = scored[0];
 
-      // Pick up to 2 Plan B Backup Stations close to this leg's charging stop
+      // Pick up to 2 Plan B Backup Stations close to this leg's charging stop (prioritize low-crowd gems in Festival Mode)
       const backupPool = forwardCandidates
         .filter((st) => st.id !== defaultStop.id)
-        .sort(
-          (a, b) =>
-            Math.abs(a.distFromOrigin - defaultStop.distFromOrigin) -
-            Math.abs(b.distFromOrigin - defaultStop.distFromOrigin)
-        )
+        .sort((a, b) => {
+          const dA = Math.abs(a.distFromOrigin - defaultStop.distFromOrigin) - (festivalMode ? getFestivalQueueProfile(a).holidayScoreBonus * 0.6 : 0);
+          const dB = Math.abs(b.distFromOrigin - defaultStop.distFromOrigin) - (festivalMode ? getFestivalQueueProfile(b).holidayScoreBonus * 0.6 : 0);
+          return dA - dB;
+        })
         .slice(0, 2);
 
       // Apply user's Plan B swap for this leg if chosen
@@ -622,10 +637,13 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
       const legDriveMins = Math.max(5, Math.round((legKm / oneWayKm) * oneWayMins));
       const arriveSoc = Math.max(2, Math.round(currentSoc - legKm / kmPerPct));
 
-      // Smart target charge: default 80%, bump up to 90% if it lets us finish without an extra tiny stop
+      // Smart target charge: Fast-Hop 75% in Festival Mode or 80% normal (bump slightly only if it eliminates an extra stop)
       const afterRemKm = Math.max(0, oneWayKm - activeStop.distFromOrigin);
       const neededToFinish = Math.ceil(afterRemKm / kmPerPct) + RESERVE_PCT;
-      const chargeTargetPct = neededToFinish > 80 && neededToFinish <= 90 ? neededToFinish : 80;
+      const chargeTargetPct =
+        neededToFinish > BASE_TARGET_PCT && neededToFinish <= (festivalMode ? 85 : 90)
+          ? neededToFinish
+          : BASE_TARGET_PCT;
 
       const pctAdded = Math.max(10, chargeTargetPct - arriveSoc);
       const kwhAdded = Math.round(((pctAdded / 100) * batteryCap) * 10) / 10;
@@ -638,6 +656,8 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
       const stopCostOffPeak = Math.round(kwhAdded * 4.7);
       const stopCostOnPeak = Math.round(kwhAdded * 7.7);
       const stopCostBaht = stopIsOffPeak ? stopCostOffPeak : stopCostOnPeak;
+      const festivalProfile = getFestivalQueueProfile(activeStop);
+      const preBookAdvice = getPreBookSlotAdvice(activeStop, arriveDate);
 
       legs.push({
         legIndex: legIdx,
@@ -658,6 +678,8 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
         stopCostOffPeak,
         stopCostOnPeak,
         isPlanBActive,
+        festivalProfile,
+        preBookAdvice,
         stop: activeStop,
         backupStops
       });
@@ -725,7 +747,7 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
       totalElapsedText,
       mapStops
     };
-  }, [nowClockMs, departureMode, customDepartTime, travelDayType, routeCalculation, batteryPct, planBSwaps, destWeather]);
+  }, [nowClockMs, departureMode, customDepartTime, travelDayType, routeCalculation, batteryPct, planBSwaps, destWeather, festivalMode]);
 
   const etaPlan = multiStopPlan;
 
@@ -927,6 +949,48 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
 
       {/* UNIFIED CLEAN ROUTE INPUT CARD (Origin / Optional Waypoint / Destination) */}
       <div className="p-4 rounded-3xl bg-[#121826] border border-slate-800 space-y-3 shadow-lg">
+        {/* 1-Tap Festival / Holiday Anti-Queue Mode Toggle */}
+        <div
+          className={`p-3 rounded-2xl border transition space-y-1.5 text-xs ${
+            festivalMode
+              ? 'bg-amber-950/45 border-amber-400/65 shadow-md'
+              : 'bg-slate-950/85 border-slate-800'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="font-extrabold text-white flex items-center gap-1.5">
+                <CalendarCheck size={14} className={festivalMode ? 'text-amber-400' : 'text-slate-400'} />
+                <span className="truncate">โหมดหนีคิวเทศกาล / หยุดยาว</span>
+              </div>
+              <p className="text-[10px] text-slate-300 mt-0.5 leading-snug">
+                {festivalMode
+                  ? 'เปิดอยู่: กันแบต 30% + ชาร์จไว 75% (Fast-Hop) + เลี่ยง ปตท. สายหลัก ดันค่ายคนน้อย'
+                  : 'สำหรับปีใหม่ / สงกรานต์: กันแบต 30% เผื่อหนีคิว + เลี่ยงปั๊มใหญ่ + แนะนำเวลาจองสล็อต'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const next = !festivalMode;
+                setFestivalMode(next);
+                setPlanBSwaps({});
+                setOpenPlanBLegIdx(null);
+                if (next) {
+                  setTravelDayType('weekend');
+                }
+              }}
+              className={`px-3 py-1.5 rounded-xl font-extrabold text-[11px] border flex-shrink-0 active:scale-95 transition whitespace-nowrap ${
+                festivalMode
+                  ? 'bg-amber-400 text-slate-950 border-amber-300 shadow'
+                  : 'bg-slate-900 text-amber-300 border-amber-500/40'
+              }`}
+            >
+              {festivalMode ? 'เปิดโหมดเทศกาล' : 'เปิดหนีคิว'}
+            </button>
+          </div>
+        </div>
+
         {/* Origin Input */}
         <div className="relative">
           <div className="flex items-center justify-between text-[11px] mb-1">
@@ -1298,14 +1362,22 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
             </div>
           </div>
 
-          {/* Departure Time Selector Pills */}
+          {/* Departure Time Selector Pills (Adds 04:00 & 21:30 Holiday Traffic Escape Presets in Festival Mode) */}
           <div className="grid grid-cols-4 gap-1.5 text-[11px]">
-            {[
-              { id: 'now', label: 'ออกตอนนี้' },
-              { id: 'early0530', label: '05:30 น.' },
-              { id: 'night2030', label: '20:30 น.' },
-              { id: 'custom', label: 'กำหนดเอง' }
-            ].map((opt) => (
+            {(festivalMode
+              ? [
+                  { id: 'now', label: 'ออกตอนนี้' },
+                  { id: 'early0400', label: 'ตี 04:00' },
+                  { id: 'night2130', label: '21:30 น.' },
+                  { id: 'custom', label: 'กำหนดเอง' }
+                ]
+              : [
+                  { id: 'now', label: 'ออกตอนนี้' },
+                  { id: 'early0530', label: '05:30 น.' },
+                  { id: 'night2030', label: '20:30 น.' },
+                  { id: 'custom', label: 'กำหนดเอง' }
+                ]
+            ).map((opt) => (
               <button
                 key={opt.id}
                 type="button"
@@ -1563,6 +1635,16 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
                           ใช้ตู้สำรอง Plan B
                         </span>
                       )}
+                      {festivalMode && leg.festivalProfile?.isHiddenGem && (
+                        <span className="px-1.5 py-0.5 rounded-lg bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 font-extrabold text-[10px]">
+                          หลบคิวเทศกาล
+                        </span>
+                      )}
+                      {festivalMode && leg.festivalProfile?.isHighCrowdHoliday && (
+                        <span className="px-1.5 py-0.5 rounded-lg bg-amber-500/20 border border-amber-400/50 text-amber-300 font-extrabold text-[10px]">
+                          สายหลัก (ควรจองล่วงหน้า)
+                        </span>
+                      )}
                       <span className="text-[11px] font-mono font-bold text-amber-300">
                         กม.ที่ {leg.stop.distFromOrigin} • {leg.stop.powerKw || 120} kW
                       </span>
@@ -1613,6 +1695,38 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
                     </span>
                   </div>
                 </div>
+
+                {/* ETA-Synced Pre-Booking Slot Advisor (For Bookable Networks during Festivals or Busy Days) */}
+                {leg.preBookAdvice && (
+                  leg.preBookAdvice.canPreBook ? (
+                    <div className="p-2.5 rounded-xl bg-amber-950/35 border border-amber-500/40 flex items-center justify-between gap-2 text-[11px]">
+                      <div className="min-w-0 leading-snug">
+                        <div className="font-extrabold text-amber-300">
+                          จองคิวล่วงหน้า: สล็อต {leg.preBookAdvice.slotText}
+                        </div>
+                        <div className="text-[10px] text-slate-300">
+                          ควรเปิดแอปจองก่อน {leg.preBookAdvice.bookByStr} (กันคิวเทศกาล)
+                        </div>
+                      </div>
+                      <a
+                        href={leg.preBookAdvice.openUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-[10px] flex items-center gap-1 whitespace-nowrap flex-shrink-0 active:scale-95 transition"
+                      >
+                        <ExternalLink size={11} />
+                        <span>จอง {leg.preBookAdvice.appName}</span>
+                      </a>
+                    </div>
+                  ) : (
+                    festivalMode && (
+                      <div className="px-2.5 py-1.5 rounded-xl bg-emerald-950/45 border border-emerald-500/35 text-[10px] text-emerald-300 font-bold flex items-center gap-1.5">
+                        <CheckCircle2 size={12} className="flex-shrink-0" />
+                        <span>ค่ายนี้ไม่ต้องจอง (Walk-in • จุดหลบคิวโอกาสว่างสูงช่วงเทศกาล)</span>
+                      </div>
+                    )
+                  )
+                )}
 
                 {/* Occupancy + 1-Tap Plan B Backup Drawer Toggle */}
                 <div className="flex items-center justify-between gap-2 text-[11px]">

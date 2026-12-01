@@ -636,10 +636,10 @@ export function SavedStationsTab({ stations, userLocation, onSelect, onNavigate,
                 <span className="text-slate-400 font-semibold">{APP_BUILD_LABEL}</span>
               </div>
               <ul className="text-slate-300 space-y-0.5 list-disc list-inside text-[11px]">
-                <li>Android Auto Dual-Screen Mode: กดส่งนำทางเริ่ม Turn-by-Turn ขึ้นจอรถ JAECOO 5 EV ทันที</li>
-                <li>Car Audio Ducking: เสียง AI เตือนตู้ CCS2 ลดเสียงเพลงในรถแล้วพูดออกลำโพงรถอย่างนุ่มนวล</li>
-                <li>Driving HUD รองรับจอคู่ทั้งแนวตั้งและแนวนอน (Landscape 2 คอลัมน์) + ปุ่มทดสอบเสียงออกลำโพงรถ</li>
-                <li>คู่มือฉุกเฉิน JAECOO 5 EV ออฟไลน์ 6 หัวข้อ + ตารางชาร์จทีละขา Multi-Stop SoC & ตู้สำรอง Plan B</li>
+                <li>โหมดหนีคิวเทศกาล (Festival Anti-Queue Mode): กันแบต 30% + ชาร์จไว 75% + เลี่ยง ปตท. สายหลัก</li>
+                <li>ผู้ช่วยเตือนจองสล็อตล่วงหน้าตามเวลา ETA พร้อมปุ่ม 1 คลิกเปิดแอป PluZ / Altervim / SHARGE จองคิว</li>
+                <li>ปุ่มกรองด่วน "หลบคิวเทศกาล" ทั้งบนหน้าแรกและแผนที่ถนน/ดาวเทียม (คัดค่ายรองคนน้อยกว่า)</li>
+                <li>Android Auto Dual-Screen HUD + Car Audio Ducking + คู่มือฉุกเฉิน JAECOO 5 EV ออฟไลน์ 6 หัวข้อ</li>
               </ul>
             </div>
 

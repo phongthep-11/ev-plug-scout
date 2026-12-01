@@ -18,7 +18,7 @@ import {
   Radio,
   Loader2
 } from 'lucide-react';
-import { getStationAccessInfo, getStationTags } from '../utils/stationStatus';
+import { getStationAccessInfo, getStationTags, getFestivalQueueProfile } from '../utils/stationStatus';
 import { scanNearbyOsmChargers } from '../services/placeSearchService';
 
 function getBrandHexColors(provider = '') {
@@ -76,6 +76,7 @@ export function InteractiveRadarMap({
       const access = getStationAccessInfo(st);
       if (radarFilter === 'empty' && access.occupancyState !== 'EMPTY_ALL_FREE') return false;
       if (radarFilter === 'walkin' && (!access.isPureWalkIn || st.availablePlugs <= 0)) return false;
+      if (radarFilter === 'holiday' && !getFestivalQueueProfile(st).isHiddenGem) return false;
       if (radarFilter === 'fast' && (st.powerKw || 120) < 120) return false;
       return true;
     });
@@ -390,19 +391,22 @@ export function InteractiveRadarMap({
 
       {/* Row 2: Quick Map Pin Filters + Live 15km OSM Scanner Button */}
       <div className="space-y-2">
-        <div className="grid grid-cols-4 gap-1.5 text-[11px]">
+        <div className="grid grid-cols-5 gap-1 text-[10px] sm:text-[11px]">
           {[
             { id: 'all', label: 'ทุกหมุด' },
             { id: 'empty', label: 'โล่ง 100%' },
             { id: 'walkin', label: 'ไม่ต้องจอง' },
+            { id: 'holiday', label: 'หลบคิว' },
             { id: 'fast', label: '120kW+' }
           ].map((f) => (
             <button
               key={f.id}
               onClick={() => setRadarFilter(f.id)}
-              className={`py-1.5 px-2 rounded-xl font-extrabold border transition active:scale-95 whitespace-nowrap ${
+              className={`py-1.5 px-1 rounded-xl font-extrabold border transition active:scale-95 whitespace-nowrap truncate ${
                 radarFilter === f.id
-                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50'
+                  ? f.id === 'holiday'
+                    ? 'bg-amber-400 text-slate-950 border-amber-300'
+                    : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50'
                   : 'bg-slate-950/80 text-slate-400 border-slate-800 hover:text-white'
               }`}
             >

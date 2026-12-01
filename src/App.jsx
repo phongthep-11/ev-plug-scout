@@ -43,7 +43,8 @@ import {
   getStationCcs2Status,
   buildAiCoPilotCcs2Message,
   isStationAheadOnHeading,
-  getStationTagsMap
+  getStationTagsMap,
+  getFestivalQueueProfile
 } from './utils/stationStatus';
 import {
   searchLocalThailandPlaces,
@@ -294,6 +295,7 @@ export function App() {
   const [emptyOnlyFilter, setEmptyOnlyFilter] = useState(false);
   const [walkInOnlyFilter, setWalkInOnlyFilter] = useState(false);
   const [fastOnlyFilter, setFastOnlyFilter] = useState(false);
+  const [festivalBypassFilter, setFestivalBypassFilter] = useState(false);
   const [amenityFilter, setAmenityFilter] = useState('ALL'); // 'ALL' | 'coffee' | 'food' | 'roofed'
   const [searchQuery, setSearchQuery] = useState('');
   const [driveAlertToast, setDriveAlertToast] = useState(null);
@@ -750,6 +752,7 @@ export function App() {
       if (emptyOnlyFilter && access.occupancyState !== 'EMPTY_ALL_FREE') return false;
       if (walkInOnlyFilter && !access.isPureWalkIn) return false;
       if (fastOnlyFilter && (s.powerKw || 0) < 150) return false;
+      if (festivalBypassFilter && !getFestivalQueueProfile(s).isHiddenGem) return false;
       if (amenityFilter !== 'ALL' && !stationMatchesAmenity(s, amenityFilter)) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
@@ -1377,6 +1380,7 @@ export function App() {
                 (emptyOnlyFilter ? 1 : 0) +
                 (walkInOnlyFilter ? 1 : 0) +
                 (fastOnlyFilter ? 1 : 0) +
+                (festivalBypassFilter ? 1 : 0) +
                 (amenityFilter !== 'ALL' ? 1 : 0) +
                 (sortBy !== 'distance' ? 1 : 0);
 
@@ -1426,8 +1430,8 @@ export function App() {
                     </button>
                   </div>
 
-                  {/* 3 Everyday Quick Pills (Clean, No Sideways Clutter) */}
-                  <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+                  {/* 4 Everyday Quick Pills (Clean 2x2 Grid incl. Festival Bypass) */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px]">
                     <button
                       onClick={() => setOnlyAvailableFilter(!onlyAvailableFilter)}
                       className={`py-2 px-2 rounded-xl font-extrabold border transition active:scale-95 truncate ${
@@ -1448,6 +1452,17 @@ export function App() {
                       }`}
                     >
                       ไม่ต้องจอง
+                    </button>
+
+                    <button
+                      onClick={() => setFestivalBypassFilter(!festivalBypassFilter)}
+                      className={`py-2 px-2 rounded-xl font-extrabold border transition active:scale-95 truncate ${
+                        festivalBypassFilter
+                          ? 'bg-amber-400 text-slate-950 border-amber-300 shadow'
+                          : 'bg-slate-900/90 text-amber-300 border-slate-800'
+                      }`}
+                    >
+                      หลบคิวเทศกาล
                     </button>
 
                     <button
@@ -1483,6 +1498,7 @@ export function App() {
                               setEmptyOnlyFilter(false);
                               setWalkInOnlyFilter(false);
                               setFastOnlyFilter(false);
+                              setFestivalBypassFilter(false);
                               setAmenityFilter('ALL');
                               setSortBy('distance');
                             }}
@@ -1718,6 +1734,7 @@ export function App() {
                         setEmptyOnlyFilter(false);
                         setWalkInOnlyFilter(false);
                         setFastOnlyFilter(false);
+                        setFestivalBypassFilter(false);
                         setAmenityFilter('ALL');
                         setSearchQuery('');
                       }}

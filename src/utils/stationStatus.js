@@ -1,7 +1,7 @@
 // Smart Occupancy, Booking Policy & Real-Time Tariff Analyzer for Thai EV Charging Networks
 
-export const APP_VERSION = 'v3.7.0';
-export const APP_BUILD_LABEL = 'Android Auto Dual-Screen HUD + เสียงลำโพงรถ • 119+ สถานี';
+export const APP_VERSION = 'v3.8.0';
+export const APP_BUILD_LABEL = 'โหมดหนีคิวเทศกาล + จองสล็อตตาม ETA • 119+ สถานี';
 
 const WALK_IN_PURE_PROVIDERS = [
   'PEA VOLTA',
@@ -439,4 +439,86 @@ export function toggleStationTag(stationId, tagId) {
     }
   } catch {}
   return next;
+}
+
+// Festival / Long-Holiday Anti-Queue Profile (Classifies congested main-highway hubs vs hidden-gem low-queue alternatives)
+export function getFestivalQueueProfile(station) {
+  if (!station) {
+    return { isHiddenGem: false, isHighCrowdHoliday: false, badgeText: '', holidayScoreBonus: 0 };
+  }
+  const provider = String(station.provider || '').toUpperCase();
+  const text = `${station.name || ''} ${station.address || ''}`.toLowerCase();
+
+  const isMallOrCity = /ห้าง|central|เซ็นทรัล|lotus|โลตัส|big c|บิ๊กซี|makro|แม็คโคร|robinson|โรบินสัน|mall|มอลล์|terminal|ในเมือง|ตัวเมือง|โชว์รูม|การไฟฟ้า/.test(
+    text
+  );
+  const isHighwayPtt =
+    (provider.includes('PLUZ') || provider.includes('ON-ION')) && !isMallOrCity;
+
+  if (isHighwayPtt) {
+    return {
+      isHiddenGem: false,
+      isHighCrowdHoliday: true,
+      badgeText: 'สายหลักคิวแน่นช่วงเทศกาล (ควรจองคิวล่วงหน้า)',
+      holidayScoreBonus: -55
+    };
+  }
+
+  const isLowCrowdNetwork =
+    provider.includes('PEA') ||
+    provider.includes('ELEXA') ||
+    provider.includes('ALTERVIM') ||
+    provider.includes('MEA') ||
+    provider.includes('SHELL') ||
+    provider.includes('EA') ||
+    provider.includes('EVOLT') ||
+    provider.includes('SHARGE') ||
+    provider.includes('REVER') ||
+    provider.includes('GWM');
+
+  if (isLowCrowdNetwork || isMallOrCity) {
+    return {
+      isHiddenGem: true,
+      isHighCrowdHoliday: false,
+      badgeText: isMallOrCity ? 'หลบคิวเทศกาล (ในห้าง/ตัวเมือง)' : 'หลบคิวเทศกาล (ค่ายรองคนน้อยกว่า)',
+      holidayScoreBonus: 50
+    };
+  }
+
+  return {
+    isHiddenGem: true,
+    isHighCrowdHoliday: false,
+    badgeText: 'จุดทางเลือกหนีคิวเทศกาล',
+    holidayScoreBonus: 20
+  };
+}
+
+// ETA-Synced Pre-Booking Slot Advisor for Bookable Thai EV Networks (PluZ, Altervim, SHARGE, EA, Shell, etc.)
+export function getPreBookSlotAdvice(station, arriveDate) {
+  if (!station || !arriveDate) return null;
+  const access = getStationAccessInfo(station);
+  const appLink = getProviderAppLink(station.provider, station.providerAppUrl);
+
+  const fmtTime = (d) =>
+    `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')} น.`;
+
+  // Round arrival up to the nearest 15-minute slot start (comfortable buffer for booking window)
+  const slotStart = new Date(arriveDate);
+  const remMins = slotStart.getMinutes() % 15;
+  if (remMins > 0) {
+    slotStart.setMinutes(slotStart.getMinutes() + (15 - remMins), 0, 0);
+  } else {
+    slotStart.setSeconds(0, 0);
+  }
+  const slotEnd = new Date(slotStart.getTime() + 30 * 60000);
+  const bookByDate = new Date(slotStart.getTime() - 45 * 60000);
+
+  return {
+    canPreBook: !access.isPureWalkIn,
+    isPureWalkIn: access.isPureWalkIn,
+    slotText: `${fmtTime(slotStart).replace(' น.', '')} - ${fmtTime(slotEnd)}`,
+    bookByStr: fmtTime(bookByDate),
+    appName: appLink.appName,
+    openUrl: appLink.openUrl
+  };
 }
