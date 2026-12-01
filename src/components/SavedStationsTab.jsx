@@ -633,10 +633,10 @@ export function SavedStationsTab({ stations, userLocation, onSelect, onNavigate,
                 <span className="text-slate-400 font-semibold">{APP_BUILD_LABEL}</span>
               </div>
               <ul className="text-slate-300 space-y-0.5 list-disc list-inside text-[11px]">
-                <li>ตัวคำนวณเวลาถึงปลายทางจริง (Live ETA รวมเวลาแวะชาร์จ) + เลือกเวลาออกรถให้ตรงเรท Off-Peak</li>
-                <li>โหมดฉุกเฉิน SOS แบตใกล้หมด คัดตู้ DC CCS2 ว่างที่วิ่งถึงแน่นอน + AI นำทางเสียงและสายด่วน 24 ชม.</li>
-                <li>ปุ่มสลับภาพถ่ายแผนที่ดาวเทียมจริง (Esri World Imagery ฟรี 100%) ทั้งแผนที่หลักและแผนที่เส้นทาง</li>
-                <li>แท็กประสบการณ์จริงประจำตู้ 1 คลิก + เครื่องคำนวณคุ้มทุนไฟบ้าน TOU / Wallbox และไกด์ตั้งเวลา 22:00 น.</li>
+                <li>ตารางวางแผนชาร์จทีละขา (Leg-by-Leg Multi-Stop SoC) คำนวณ % แบต เวลาชาร์จ และ ETA ต่อเนื่องทุกจุดแวะ</li>
+                <li>ปุ่มสลับตู้สำรอง (Plan B) ประจำแต่ละขา เผื่อตู้หลักคิวยาว/เสีย กดสลับแผนหรือนำทางได้ทันทีใน 1 คลิก</li>
+                <li>ตัวคำนวณเวลาถึงปลายทางจริง (Live ETA) + ตัวเลือกเวลาออกรถให้ตรงช่วง Off-Peak (4.70 บ./kWh)</li>
+                <li>โหมดฉุกเฉิน SOS แบตใกล้หมด, แผนที่ดาวเทียมจริง Esri ฟรี 100%, แท็กประจำตู้ และคำนวณคุ้มทุน TOU</li>
               </ul>
             </div>
 

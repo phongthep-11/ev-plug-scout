@@ -23,7 +23,9 @@ import {
   AlertTriangle,
   Gauge,
   Clock,
-  Moon
+  Moon,
+  RefreshCw,
+  BatteryCharging
 } from 'lucide-react';
 import { NATIONWIDE_STATIONS } from '../data/stations';
 import { getStationAccessInfo, stationMatchesAmenity, isThailandOffPeakNow } from '../utils/stationStatus';
@@ -147,6 +149,8 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
   const [destWeather, setDestWeather] = useState(null);
   const [gpsAddressName, setGpsAddressName] = useState('');
   const [showAllCorridorStops, setShowAllCorridorStops] = useState(false);
+  const [planBSwaps, setPlanBSwaps] = useState({}); // { [legIndex]: backupStationId }
+  const [openPlanBLegIdx, setOpenPlanBLegIdx] = useState(null);
   const [feedbackBanner, setFeedbackBanner] = useState('');
   const searchTimeoutRef = useRef(null);
 
@@ -262,6 +266,8 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
       setDestPlace(place);
       setDestText(place.name);
     }
+    setPlanBSwaps({});
+    setOpenPlanBLegIdx(null);
     setActiveField(null);
   };
 
@@ -483,8 +489,8 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
     };
   }, [resolvedOrigin, resolvedDest, realRoadRoute, carData, batteryPct, isRoundTrip, hasWaypoint, waypointPlace, cruiseSpeedKmh, destWeather]);
 
-  // Live Trip ETA Clock (incl. Charging Stop Duration) & Off-Peak Departure Optimizer
-  const etaPlan = useMemo(() => {
+  // Multi-Stop Leg-by-Leg SoC Journey Planner + Plan B Backup Swaps + Live Trip ETA Clock
+  const multiStopPlan = useMemo(() => {
     const baseNow = new Date(nowClockMs);
     const departDate = new Date(baseNow);
 
@@ -500,55 +506,228 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
     const fmtClock = (d) =>
       `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')} น.`;
 
-    const oneWayMins = routeCalculation.oneWayMinutes || 60;
-    const oneWayKm = Math.max(1, routeCalculation.oneWayDistanceKm || 100);
-    const stop = routeCalculation.primaryStop;
-    const stopRatio = stop ? Math.min(0.92, Math.max(0.18, (stop.distFromOrigin || oneWayKm * 0.55) / oneWayKm)) : 0.55;
-    const driveToStopMins = Math.max(5, Math.round(oneWayMins * stopRatio));
+    const oneWayKm = Math.max(10, routeCalculation.oneWayDistanceKm || 100);
+    const oneWayMins = Math.max(5, routeCalculation.oneWayMinutes || 60);
+    const batteryCap = routeCalculation.batteryCapacityKwh || 67.0;
+    const effKmPerKwh = routeCalculation.effectiveKmPerKwh || 5.6;
+    const kmPerPct = Math.max(1.5, (batteryCap * effKmPerKwh) / 100);
+    const RESERVE_PCT = 18;
 
-    const needsChargeStop = routeCalculation.directArrivalPct < 20 || oneWayKm > 240;
-    const pctToChargeAtStop = Math.max(
-      needsChargeStop ? 30 : 20,
-      Math.min(65, 80 - Math.max(10, routeCalculation.arrivalBatteryAtPrimary))
-    );
-    const kwhAtStop = Math.round(((pctToChargeAtStop / 100) * (routeCalculation.batteryCapacityKwh || 67.0)) * 10) / 10;
-    const chargerEffKw = Math.min(130, stop?.powerKw || 120) * 0.78;
-    const stopChargeMins = Math.max(15, Math.round((kwhAtStop / chargerEffKw) * 60));
+    const corridor = routeCalculation.allCorridorStops || [];
+    const legs = [];
+    const usedIds = new Set();
 
-    const stopArriveDate = new Date(departDate.getTime() + driveToStopMins * 60000);
-    const stopDepartDate = new Date(stopArriveDate.getTime() + stopChargeMins * 60000);
-    const totalElapsedMins = oneWayMins + (needsChargeStop ? stopChargeMins : 0);
-    const destArriveDate = new Date(departDate.getTime() + totalElapsedMins * 60000);
-    const destArriveWithOptionalStopDate = new Date(departDate.getTime() + (oneWayMins + stopChargeMins) * 60000);
+    let currentKm = 0;
+    let currentSoc = batteryPct;
+    let elapsedMins = 0;
+    let fromLabel = (routeCalculation.originLoc?.name || 'ต้นทาง').split(' (')[0];
 
-    const stopIsOffPeak = travelDayType === 'weekend' ? true : isThailandOffPeakNow(stopArriveDate);
-    const stopCostOffPeak = Math.round(kwhAtStop * 4.7);
-    const stopCostOnPeak = Math.round(kwhAtStop * 7.7);
-    const stopCostNow = stopIsOffPeak ? stopCostOffPeak : stopCostOnPeak;
-    const offPeakExtraSaveBaht = Math.max(0, stopCostOnPeak - stopCostOffPeak);
+    for (let legIdx = 0; legIdx < 5; legIdx++) {
+      const remKm = Math.max(0, oneWayKm - currentKm);
+      const destSocDirect = Math.round(currentSoc - remKm / kmPerPct);
 
-    const totalH = Math.floor(totalElapsedMins / 60);
-    const totalM = totalElapsedMins % 60;
+      // Can reach destination directly with comfortable reserve
+      if (destSocDirect >= RESERVE_PCT || remKm <= 25) {
+        const legDriveMins = Math.max(5, Math.round((remKm / oneWayKm) * oneWayMins));
+        const arriveDate = new Date(departDate.getTime() + (elapsedMins + legDriveMins) * 60000);
+        legs.push({
+          legIndex: legIdx,
+          isFinalLeg: true,
+          fromLabel,
+          toLabel: (routeCalculation.destLoc?.name || 'ปลายทาง').split(' (')[0],
+          legKm: Math.round(remKm),
+          legDriveMins,
+          startSoc: currentSoc,
+          arriveSoc: Math.max(0, destSocDirect),
+          arriveClockStr: fmtClock(arriveDate),
+          isNextDay: arriveDate.getDate() !== departDate.getDate(),
+          stop: null,
+          backupStops: []
+        });
+        elapsedMins += legDriveMins;
+        break;
+      }
+
+      // Need a charging stop ahead on this leg
+      const forwardCandidates = corridor.filter(
+        (st) => st.distFromOrigin > currentKm + 25 && st.distFromOrigin < oneWayKm - 12 && !usedIds.has(st.id)
+      );
+
+      if (forwardCandidates.length === 0) {
+        const legDriveMins = Math.max(5, Math.round((remKm / oneWayKm) * oneWayMins));
+        const arriveDate = new Date(departDate.getTime() + (elapsedMins + legDriveMins) * 60000);
+        legs.push({
+          legIndex: legIdx,
+          isFinalLeg: true,
+          isLowRisk: destSocDirect < 12,
+          fromLabel,
+          toLabel: (routeCalculation.destLoc?.name || 'ปลายทาง').split(' (')[0],
+          legKm: Math.round(remKm),
+          legDriveMins,
+          startSoc: currentSoc,
+          arriveSoc: Math.max(0, destSocDirect),
+          arriveClockStr: fmtClock(arriveDate),
+          isNextDay: arriveDate.getDate() !== departDate.getDate(),
+          stop: null,
+          backupStops: []
+        });
+        elapsedMins += legDriveMins;
+        break;
+      }
+
+      const comfortMaxKm = currentKm + Math.max(40, (currentSoc - RESERVE_PCT) * kmPerPct);
+      const hardMaxKm = currentKm + Math.max(55, (currentSoc - 8) * kmPerPct);
+      let reachable = forwardCandidates.filter((st) => st.distFromOrigin <= comfortMaxKm);
+      if (reachable.length === 0) {
+        reachable = forwardCandidates.filter((st) => st.distFromOrigin <= hardMaxKm);
+      }
+      if (reachable.length === 0) {
+        reachable = [forwardCandidates[0]];
+      }
+
+      // Score candidates: prefer optimal highway spacing (~88% of comfort reach), 120kW+, free plugs, roofed if raining
+      const idealKm = Math.min(oneWayKm - 30, comfortMaxKm * 0.88);
+      const scored = [...reachable].sort((a, b) => {
+        const scoreFn = (st) => {
+          const distPenalty = Math.abs(st.distFromOrigin - idealKm) * 1.1;
+          const kwBonus = Math.min(180, st.powerKw || 120) * 0.45;
+          const freeBonus = (st.availablePlugs || 0) > 0 ? 35 : -20;
+          const roofBonus = destWeather?.isRainy && st.isRoofed ? 30 : 0;
+          return kwBonus + freeBonus + roofBonus - distPenalty;
+        };
+        return scoreFn(b) - scoreFn(a);
+      });
+
+      const defaultStop = scored[0];
+
+      // Pick up to 2 Plan B Backup Stations close to this leg's charging stop
+      const backupPool = forwardCandidates
+        .filter((st) => st.id !== defaultStop.id)
+        .sort(
+          (a, b) =>
+            Math.abs(a.distFromOrigin - defaultStop.distFromOrigin) -
+            Math.abs(b.distFromOrigin - defaultStop.distFromOrigin)
+        )
+        .slice(0, 2);
+
+      // Apply user's Plan B swap for this leg if chosen
+      const swappedId = planBSwaps[legIdx];
+      const legOptions = [defaultStop, ...backupPool];
+      const swappedObj = swappedId ? legOptions.find((s) => s.id === swappedId) : null;
+      const activeStop = swappedObj || defaultStop;
+      const backupStops = legOptions.filter((s) => s.id !== activeStop.id);
+      const isPlanBActive = Boolean(swappedObj && swappedObj.id !== defaultStop.id);
+
+      const legKm = Math.max(5, Math.round(activeStop.distFromOrigin - currentKm));
+      const legDriveMins = Math.max(5, Math.round((legKm / oneWayKm) * oneWayMins));
+      const arriveSoc = Math.max(2, Math.round(currentSoc - legKm / kmPerPct));
+
+      // Smart target charge: default 80%, bump up to 90% if it lets us finish without an extra tiny stop
+      const afterRemKm = Math.max(0, oneWayKm - activeStop.distFromOrigin);
+      const neededToFinish = Math.ceil(afterRemKm / kmPerPct) + RESERVE_PCT;
+      const chargeTargetPct = neededToFinish > 80 && neededToFinish <= 90 ? neededToFinish : 80;
+
+      const pctAdded = Math.max(10, chargeTargetPct - arriveSoc);
+      const kwhAdded = Math.round(((pctAdded / 100) * batteryCap) * 10) / 10;
+      const effKw = Math.min(130, activeStop.powerKw || 120) * (chargeTargetPct > 84 ? 0.68 : 0.78);
+      const chargeMins = Math.max(12, Math.round((kwhAdded / effKw) * 60));
+
+      const arriveDate = new Date(departDate.getTime() + (elapsedMins + legDriveMins) * 60000);
+      const departStopDate = new Date(arriveDate.getTime() + chargeMins * 60000);
+      const stopIsOffPeak = travelDayType === 'weekend' ? true : isThailandOffPeakNow(arriveDate);
+      const stopCostOffPeak = Math.round(kwhAdded * 4.7);
+      const stopCostOnPeak = Math.round(kwhAdded * 7.7);
+      const stopCostBaht = stopIsOffPeak ? stopCostOffPeak : stopCostOnPeak;
+
+      legs.push({
+        legIndex: legIdx,
+        isFinalLeg: false,
+        fromLabel,
+        toLabel: activeStop.name,
+        legKm,
+        legDriveMins,
+        startSoc: currentSoc,
+        arriveSoc,
+        chargeTargetPct,
+        kwhAdded,
+        chargeMins,
+        arriveClockStr: fmtClock(arriveDate),
+        departClockStr: fmtClock(departStopDate),
+        stopIsOffPeak,
+        stopCostBaht,
+        stopCostOffPeak,
+        stopCostOnPeak,
+        isPlanBActive,
+        stop: activeStop,
+        backupStops
+      });
+
+      usedIds.add(activeStop.id);
+      currentKm = activeStop.distFromOrigin;
+      currentSoc = chargeTargetPct;
+      elapsedMins += legDriveMins + chargeMins;
+      fromLabel = activeStop.name.replace(/^EV Station PluZ - |^PEA VOLTA - |^EA Anywhere - /i, '').slice(0, 26);
+    }
+
+    const chargingLegs = legs.filter((l) => !l.isFinalLeg && l.stop);
+    const finalLeg = legs[legs.length - 1];
+    const totalChargeMins = chargingLegs.reduce((s, l) => s + l.chargeMins, 0);
+    const totalStopKwh = Math.round(chargingLegs.reduce((s, l) => s + l.kwhAdded, 0) * 10) / 10;
+    const totalStopCostNow = chargingLegs.reduce((s, l) => s + l.stopCostBaht, 0);
+    const totalStopCostOffPeak = chargingLegs.reduce((s, l) => s + l.stopCostOffPeak, 0);
+    const totalStopCostOnPeak = chargingLegs.reduce((s, l) => s + l.stopCostOnPeak, 0);
+
+    // For short trips requiring 0 stops, compute optional stop reference for ETA Off-Peak display
+    const refStop = chargingLegs[0]?.stop || routeCalculation.primaryStop;
+    const refRatio = refStop
+      ? Math.min(0.92, Math.max(0.18, (refStop.distFromOrigin || oneWayKm * 0.55) / oneWayKm))
+      : 0.55;
+    const refStopArriveDate = new Date(departDate.getTime() + Math.max(5, Math.round(oneWayMins * refRatio)) * 60000);
+    const refStopIsOffPeak = travelDayType === 'weekend' ? true : isThailandOffPeakNow(refStopArriveDate);
+    const refKwh = totalStopKwh > 0 ? totalStopKwh : 24.0;
+    const refOffPeakSave =
+      chargingLegs.length > 0
+        ? Math.max(0, totalStopCostOnPeak - totalStopCostOffPeak)
+        : Math.max(0, Math.round(refKwh * 7.7) - Math.round(refKwh * 4.7));
+
+    const totalH = Math.floor(elapsedMins / 60);
+    const totalM = elapsedMins % 60;
     const totalElapsedText = totalH > 0 ? `${totalH} ชม. ${totalM} น.` : `${totalM} น.`;
 
+    const mapStops =
+      chargingLegs.length > 0
+        ? chargingLegs.map((l, idx) => ({
+            ...l.stop,
+            stopRole: `จุดชาร์จที่ ${idx + 1}`,
+            isRecommended: true
+          }))
+        : routeCalculation.smartStops;
+
+    const firstChargingLeg = chargingLegs[0] || null;
+
     return {
+      legs,
+      chargingLegs,
+      stopCount: chargingLegs.length,
+      totalChargeMins,
+      totalStopKwh: refKwh,
+      totalStopCostNow: chargingLegs.length > 0 ? totalStopCostNow : Math.round(refKwh * (refStopIsOffPeak ? 4.7 : 7.7)),
+      totalStopCostOffPeak: chargingLegs.length > 0 ? totalStopCostOffPeak : Math.round(refKwh * 4.7),
+      offPeakExtraSaveBaht: refOffPeakSave,
+      finalArrivalSoc: finalLeg ? finalLeg.arriveSoc : Math.max(0, routeCalculation.directArrivalPct),
       departStr: fmtClock(departDate),
-      stopArriveStr: fmtClock(stopArriveDate),
-      stopDepartStr: fmtClock(stopDepartDate),
-      destArriveStr: fmtClock(destArriveDate),
-      destArriveWithStopStr: fmtClock(destArriveWithOptionalStopDate),
-      isDestNextDay: destArriveDate.getDate() !== departDate.getDate(),
-      needsChargeStop,
-      stopChargeMins,
-      kwhAtStop,
-      stopIsOffPeak,
-      stopRateNow: stopIsOffPeak ? 4.7 : 7.7,
-      stopCostNow,
-      stopCostOffPeak,
-      offPeakExtraSaveBaht,
-      totalElapsedText
+      stopArriveStr: firstChargingLeg ? firstChargingLeg.arriveClockStr : fmtClock(refStopArriveDate),
+      stopIsOffPeak: firstChargingLeg ? firstChargingLeg.stopIsOffPeak : refStopIsOffPeak,
+      destArriveStr: finalLeg ? finalLeg.arriveClockStr : fmtClock(new Date(departDate.getTime() + oneWayMins * 60000)),
+      isDestNextDay: Boolean(finalLeg?.isNextDay),
+      needsChargeStop: chargingLegs.length > 0,
+      stopChargeMins: totalChargeMins > 0 ? totalChargeMins : 18,
+      totalElapsedText,
+      mapStops
     };
-  }, [nowClockMs, departureMode, customDepartTime, travelDayType, routeCalculation]);
+  }, [nowClockMs, departureMode, customDepartTime, travelDayType, routeCalculation, batteryPct, planBSwaps, destWeather]);
+
+  const etaPlan = multiStopPlan;
 
   const handleSwapRoute = () => {
     const tempPlace = resolvedOrigin;
@@ -557,6 +736,8 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
     setOriginText(destText);
     setDestPlace(tempPlace);
     setDestText(tempText);
+    setPlanBSwaps({});
+    setOpenPlanBLegIdx(null);
     setActiveField(null);
   };
 
@@ -600,6 +781,8 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
       setWaypointText('');
     }
     setIsRoundTrip(Boolean(trip.isRoundTrip));
+    setPlanBSwaps({});
+    setOpenPlanBLegIdx(null);
     setActiveField(null);
   };
 
@@ -621,7 +804,13 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
     let url = `https://www.google.com/maps/dir/?api=1${originParam}&destination=${encodeURIComponent(destPlaceStr)}&travelmode=driving`;
     const waypointsList = [];
     if (hasWaypoint && waypointText.trim()) waypointsList.push(waypointText.trim());
-    if (primaryStop) {
+    if (multiStopPlan.chargingLegs.length > 0) {
+      multiStopPlan.chargingLegs.slice(0, 3).forEach((leg) => {
+        if (leg.stop) {
+          waypointsList.push(leg.stop.googleMapsQuery || `${leg.stop.name} ${leg.stop.province || ''}`.trim());
+        }
+      });
+    } else if (primaryStop) {
       waypointsList.push(primaryStop.googleMapsQuery || `${primaryStop.name} ${primaryStop.province || ''}`.trim());
     }
     if (waypointsList.length > 0) url += `&waypoints=${encodeURIComponent(waypointsList.join('|'))}`;
@@ -641,9 +830,18 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
     const mapsUrl = buildFullTripGoogleMapsUrl();
     const wpLine = hasWaypoint && waypointText.trim() ? `\nจุดแวะระหว่างทาง: ${waypointText.trim()}` : '';
     const weatherLine = destWeather ? `\nอากาศปลายทาง: ${destWeather.label} ${destWeather.tempC}°C` : '';
-    const stopLine = primaryStop
-      ? `\nจุดแวะชาร์จหลัก: ${primaryStop.name} (กม.ที่ ${primaryStop.distFromOrigin} • ถึงเวลา ${etaPlan.stopArriveStr} • ${etaPlan.stopIsOffPeak ? 'Off-Peak 4.70 บ.' : 'On-Peak 7.70 บ.'})`
-      : '';
+    const stopLine =
+      multiStopPlan.chargingLegs.length > 0
+        ? '\nแผนแวะชาร์จทีละขา:\n' +
+          multiStopPlan.chargingLegs
+            .map(
+              (l, idx) =>
+                `- ขา ${idx + 1}: ${l.stop.name} (ถึง ${l.arriveClockStr} เหลือ ${l.arriveSoc}% -> ชาร์จ ${l.chargeMins} น. -> ${l.chargeTargetPct}%)`
+            )
+            .join('\n')
+        : primaryStop
+        ? `\nจุดแวะเสริมแนะนำ: ${primaryStop.name} (กม.ที่ ${primaryStop.distFromOrigin})`
+        : '';
     const etaLine = `\nเวลาเดินทางจริง (ETA): ออก ${etaPlan.departStr} -> ถึงปลายทาง ${etaPlan.destArriveStr}${etaPlan.isDestNextDay ? ' (พรุ่งนี้)' : ''} (รวม ${etaPlan.totalElapsedText})`;
     const text = `แผนเดินทาง EV (JAECOO 5 EV • ความเร็ว ${cruiseSpeedKmh} กม./ชม.)\nต้นทาง: ${originLoc.name}${wpLine}\nปลายทาง: ${destLoc.name}${weatherLine}${etaLine}\nระยะทาง: ${drivingDistanceKm} กม. (${isRoundTrip ? 'รวมไป-กลับ' : 'ขาไปเที่ยวเดียว'})\nงบค่าไฟ ~${estTripEvCostBaht} บ. (ประหยัดน้ำมัน ${estTripSavingsBaht} บ.)${stopLine}\nเปิดเส้นทางใน Google Maps:`;
 
@@ -1184,14 +1382,14 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
               <div className="flex items-center gap-1.5 min-w-0">
                 <Moon size={14} className="text-emerald-400 flex-shrink-0" />
                 <span className="leading-snug">
-                  <b>ตรงช่วง Off-Peak (4.70 บ./kWh)!</b> ชาร์จจุดแวะ ~{etaPlan.kwhAtStop} kWh ({etaPlan.stopChargeMins} น.) จ่ายเพียง <b className="text-emerald-300">{etaPlan.stopCostOffPeak} บ.</b> (ประหยัดกว่า On-Peak +{etaPlan.offPeakExtraSaveBaht} บ.)
+                  <b>ตรงช่วง Off-Peak (4.70 บ./kWh)!</b> ชาร์จระหว่างทาง ~{etaPlan.totalStopKwh} kWh ({etaPlan.stopChargeMins} น.) จ่ายเพียง <b className="text-emerald-300">{etaPlan.totalStopCostOffPeak} บ.</b> (ประหยัดกว่า On-Peak +{etaPlan.offPeakExtraSaveBaht} บ.)
                 </span>
               </div>
             </div>
           ) : (
             <div className="p-2.5 rounded-xl bg-amber-950/40 border border-amber-500/45 text-[11px] text-amber-200 flex items-center justify-between gap-2">
               <div className="min-w-0 leading-snug">
-                <b>ถึงจุดแวะช่วง On-Peak (7.70 บ. • ~{etaPlan.stopCostNow} บ.)</b> — ออกเช้ามืด 05:30 น. / ค่ำ 20:30 น. หรือ ส.-อา. ประหยัดเพิ่ม <b className="text-emerald-300">+{etaPlan.offPeakExtraSaveBaht} บ.</b>
+                <b>ถึงจุดแวะช่วง On-Peak (7.70 บ. • ~{etaPlan.totalStopCostNow} บ.)</b> — ออกเช้ามืด 05:30 น. / ค่ำ 20:30 น. หรือ ส.-อา. ประหยัดเพิ่ม <b className="text-emerald-300">+{etaPlan.offPeakExtraSaveBaht} บ.</b>
               </div>
               <button
                 type="button"
@@ -1215,18 +1413,18 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
           </div>
 
           <div className="p-2.5 rounded-2xl bg-slate-950 border border-slate-800">
-            <span className="text-[10px] text-slate-400 block">แบตถึงจุดแวะ / ปลายทาง</span>
+            <span className="text-[10px] text-slate-400 block">แบตถึงปลายทาง</span>
             <span
               className={`text-base font-extrabold font-mono ${
-                routeCalculation.arrivalBatteryAtPrimary < 15 ? 'text-rose-400' : 'text-cyan-300'
+                multiStopPlan.finalArrivalSoc < 15 ? 'text-rose-400' : 'text-cyan-300'
               }`}
             >
-              {Math.max(0, routeCalculation.arrivalBatteryAtPrimary)}%
+              {multiStopPlan.finalArrivalSoc}%
             </span>
             <span className="text-[10px] text-slate-400 block">
-              {routeCalculation.directArrivalPct >= 15
-                ? `วิ่งตรงถึงเหลือ ${routeCalculation.directArrivalPct}%`
-                : 'แนะนำแวะชาร์จ 1 ครั้ง'}
+              {multiStopPlan.stopCount === 0
+                ? 'วิ่งตรงไม่ต้องแวะ'
+                : `แวะชาร์จ ${multiStopPlan.stopCount} จุด`}
             </span>
           </div>
 
@@ -1275,10 +1473,232 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
           waypoint={hasWaypoint && waypointPlace?.lat ? waypointPlace : null}
           destination={resolvedDest}
           routePolyline={realRoadRoute?.geometryLatLngs || []}
-          stops={routeCalculation.smartStops}
+          stops={multiStopPlan.mapStops}
           onSelectStop={onSelect}
         />
       </Suspense>
+
+      {/* LEG-BY-LEG MULTI-STOP SOC JOURNEY PLAN + 1-TAP PLAN B BACKUP SWAPS */}
+      <div className="p-4 rounded-3xl bg-gradient-to-br from-[#101e33] via-[#0d1626] to-[#0a101c] border border-emerald-500/45 space-y-3 shadow-lg">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-extrabold text-white flex items-center gap-1.5">
+              <BatteryCharging size={16} className="text-emerald-400" />
+              <span>แผนชาร์จทีละขา (Leg-by-Leg SoC & ตู้สำรอง Plan B)</span>
+            </h3>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              {multiStopPlan.stopCount > 0
+                ? `แวะชาร์จ ${multiStopPlan.stopCount} จุด • พักชาร์จรวม ~${multiStopPlan.totalChargeMins} นาที • ถึงปลายทางเหลือ ~${multiStopPlan.finalArrivalSoc}%`
+                : `แบตปัจจุบัน (${batteryPct}%) วิ่งตรงถึงปลายทางได้เลย เหลือ ~${multiStopPlan.finalArrivalSoc}%`}
+            </p>
+          </div>
+
+          {Object.keys(planBSwaps).length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setPlanBSwaps({});
+                setOpenPlanBLegIdx(null);
+              }}
+              className="px-2.5 py-1 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[10px] font-bold text-amber-300 flex items-center gap-1 flex-shrink-0"
+            >
+              <RefreshCw size={11} />
+              <span>คืนค่าตู้หลัก</span>
+            </button>
+          )}
+        </div>
+
+        <div className="space-y-2.5">
+          {multiStopPlan.legs.map((leg) => {
+            if (leg.isFinalLeg) {
+              return (
+                <div
+                  key={`leg-final-${leg.legIndex}`}
+                  className={`p-3 rounded-2xl border space-y-1.5 ${
+                    leg.isLowRisk
+                      ? 'bg-rose-950/40 border-rose-500/50'
+                      : 'bg-cyan-950/35 border-cyan-500/45'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="px-2 py-0.5 rounded-lg bg-cyan-500 text-slate-950 font-extrabold text-[10px]">
+                      ขาที่ {leg.legIndex + 1} • ถึงปลายทาง
+                    </span>
+                    <span className="font-mono font-extrabold text-cyan-300 text-xs">
+                      ถึงเวลา {leg.arriveClockStr} ({leg.legKm} กม.)
+                    </span>
+                  </div>
+                  <div className="text-xs font-extrabold text-white">
+                    {leg.fromLabel} -&gt; {leg.toLabel}
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] bg-slate-950/80 px-2.5 py-1.5 rounded-xl border border-slate-800">
+                    <span className="text-slate-300">
+                      ออก <b className="text-white font-mono">{leg.startSoc}%</b> -&gt; ถึงปลายทางเหลือ{' '}
+                      <b className={`font-mono ${leg.arriveSoc < 15 ? 'text-rose-400' : 'text-emerald-400'}`}>
+                        {leg.arriveSoc}%
+                      </b>
+                    </span>
+                    <span className="text-slate-400">ขับ ~{leg.legDriveMins} น.</span>
+                  </div>
+                </div>
+              );
+            }
+
+            const access = getStationAccessInfo(leg.stop);
+            const isPlanBOpen = openPlanBLegIdx === leg.legIndex;
+
+            return (
+              <div
+                key={`leg-stop-${leg.legIndex}-${leg.stop.id}`}
+                className="p-3.5 rounded-2xl bg-slate-950/90 border border-emerald-500/45 space-y-2.5"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap mb-1">
+                      <span className="px-2 py-0.5 rounded-lg bg-emerald-500 text-slate-950 font-extrabold text-[10px]">
+                        ขาที่ {leg.legIndex + 1} • จุดแวะชาร์จ #{leg.legIndex + 1}
+                      </span>
+                      {leg.isPlanBActive && (
+                        <span className="px-1.5 py-0.5 rounded-lg bg-cyan-500/20 border border-cyan-400/50 text-cyan-300 font-extrabold text-[10px]">
+                          ใช้ตู้สำรอง Plan B
+                        </span>
+                      )}
+                      <span className="text-[11px] font-mono font-bold text-amber-300">
+                        กม.ที่ {leg.stop.distFromOrigin} • {leg.stop.powerKw || 120} kW
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => onSelect(leg.stop)}
+                      className="text-left font-extrabold text-sm text-white hover:text-emerald-300 leading-snug block"
+                    >
+                      {leg.stop.name}
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => onNavigate(leg.stop)}
+                    className="px-2.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-[11px] flex items-center gap-1 flex-shrink-0 active:scale-95 transition"
+                  >
+                    <Navigation size={12} className="stroke-[2.5]" />
+                    <span>นำทาง</span>
+                  </button>
+                </div>
+
+                {/* Exact SoC Flow Bar: Start % -> Arrive % -> Charge mins -> Depart % */}
+                <div className="p-2.5 rounded-xl bg-slate-900/90 border border-slate-800 space-y-1.5 text-[11px]">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="font-bold text-slate-200">
+                      ออก <b className="text-white font-mono">{leg.startSoc}%</b> -&gt; ถึงเหลือ{' '}
+                      <b className={`font-mono ${leg.arriveSoc < 15 ? 'text-rose-400' : 'text-amber-300'}`}>
+                        {leg.arriveSoc}%
+                      </b>{' '}
+                      -&gt; ชาร์จ <b className="text-cyan-300 font-mono">{leg.chargeMins} น.</b> -&gt;{' '}
+                      <b className="text-emerald-400 font-mono">{leg.chargeTargetPct}%</b>
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 text-[10px] pt-1 border-t border-slate-800/80 flex-wrap">
+                    <span className="text-slate-300 font-mono">
+                      ถึง {leg.arriveClockStr} • ออก {leg.departClockStr} (+{leg.kwhAdded} kWh • ~{leg.stopCostBaht} บ.)
+                    </span>
+                    <span
+                      className={`font-extrabold ${
+                        leg.stopIsOffPeak ? 'text-emerald-400' : 'text-amber-300'
+                      }`}
+                    >
+                      {leg.stopIsOffPeak ? 'Off-Peak 4.7 บ.' : 'On-Peak 7.7 บ.'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Occupancy + 1-Tap Plan B Backup Drawer Toggle */}
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="text-emerald-300 font-bold truncate flex items-center gap-1.5">
+                    <span
+                      className={`w-2 h-2 rounded-full flex-shrink-0 ${
+                        access.availPlugs > 0 ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
+                      }`}
+                    />
+                    <span className="truncate">
+                      {access.occupancyBadgeText} • {access.isPureWalkIn ? 'ไม่ต้องจอง' : 'เข้าได้เลย'}
+                    </span>
+                  </span>
+
+                  {leg.backupStops.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setOpenPlanBLegIdx(isPlanBOpen ? null : leg.legIndex)}
+                      className={`px-2.5 py-1 rounded-xl border text-[10px] font-extrabold flex items-center gap-1 flex-shrink-0 transition active:scale-95 ${
+                        isPlanBOpen
+                          ? 'bg-cyan-500 text-slate-950 border-cyan-400'
+                          : 'bg-slate-900 text-cyan-300 border-cyan-500/40'
+                      }`}
+                    >
+                      <span>ตู้สำรอง Plan B ({leg.backupStops.length})</span>
+                      {isPlanBOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                    </button>
+                  )}
+                </div>
+
+                {/* Plan B Backup Stations List (1-Tap Swap or Direct Navigate) */}
+                {isPlanBOpen && leg.backupStops.length > 0 && (
+                  <div className="pt-2 border-t border-slate-800 space-y-2 animate-fade-in">
+                    <span className="text-[10px] font-bold text-cyan-300 block">
+                      กรณีปั๊มหลักคิวยาว/ตู้เสีย — เลือกสลับหรือนำทางไปตู้สำรองใกล้เคียงทันที:
+                    </span>
+                    {leg.backupStops.map((alt) => {
+                      const altAccess = getStationAccessInfo(alt);
+                      const diffKm = Math.round(alt.distFromOrigin - leg.stop.distFromOrigin);
+                      const diffLabel = diffKm >= 0 ? `เลยไป +${diffKm} กม.` : `ก่อนถึง ${Math.abs(diffKm)} กม.`;
+                      return (
+                        <div
+                          key={alt.id}
+                          className="p-2.5 rounded-xl bg-slate-900/95 border border-cyan-500/35 space-y-2 text-xs"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="font-bold text-white truncate">{alt.name}</div>
+                              <div className="text-[10px] text-slate-400 mt-0.5 truncate">
+                                กม.ที่ {alt.distFromOrigin} ({diffLabel}) • {alt.powerKw || 120} kW • {altAccess.occupancyBadgeText}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPlanBSwaps((prev) => ({ ...prev, [leg.legIndex]: alt.id }));
+                                setOpenPlanBLegIdx(null);
+                                setFeedbackBanner(`สลับขาที่ ${leg.legIndex + 1} ไปใช้ตู้สำรอง "${alt.name}" และคำนวณแบตใหม่แล้ว`);
+                                setTimeout(() => setFeedbackBanner(''), 3200);
+                              }}
+                              className="py-1.5 px-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-extrabold text-[11px] flex items-center justify-center gap-1 active:scale-95 transition"
+                            >
+                              <RefreshCw size={11} />
+                              <span>สลับใช้ตู้นี้ในแผน</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onNavigate(alt)}
+                              className="py-1.5 px-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/45 text-emerald-300 font-extrabold text-[11px] flex items-center justify-center gap-1 active:scale-95 transition"
+                            >
+                              <Navigation size={11} />
+                              <span>นำทางทันที</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
 
       {/* CURATED CHARGING STOPS ALONG ROUTE */}
       <div className="space-y-3">
