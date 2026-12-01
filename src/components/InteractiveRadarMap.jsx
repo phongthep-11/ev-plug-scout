@@ -49,28 +49,14 @@ export function InteractiveRadarMap({
   const [osmStations, setOsmStations] = useState([]);
   const [isScanningOsm, setIsScanningOsm] = useState(false);
   const [osmScanMessage, setOsmScanMessage] = useState('');
-  const [isDaylight, setIsDaylight] = useState(() =>
-    typeof document !== 'undefined' && document.documentElement.classList.contains('theme-daylight')
-  );
 
   const mapContainerRef = useRef(null);
   const mapInstanceRef = useRef(null);
-  const tileLayerRef = useRef(null);
   const markersLayerRef = useRef(null);
   const carMarkerRef = useRef(null);
 
   const centerLat = userLocation?.lat || 13.8434;
   const centerLng = userLocation?.lng || 100.4034;
-
-  // Sync Leaflet map tile theme live with Daylight / Dark theme class
-  useEffect(() => {
-    if (typeof document === 'undefined') return;
-    const observer = new MutationObserver(() => {
-      setIsDaylight(document.documentElement.classList.contains('theme-daylight'));
-    });
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
-    return () => observer.disconnect();
-  }, []);
 
   const combinedStations = useMemo(() => {
     return [...stations, ...osmStations];
@@ -120,6 +106,12 @@ export function InteractiveRadarMap({
       attributionControl: false
     });
 
+    // Free Esri World Street Map (No API Key Required, crisp Thai & English highway labels, auto dark/light via CSS)
+    L.tileLayer(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+      { maxNativeZoom: 18, maxZoom: 19 }
+    ).addTo(map);
+
     const markersLayer = L.layerGroup().addTo(map);
     mapInstanceRef.current = map;
     markersLayerRef.current = markersLayer;
@@ -134,32 +126,10 @@ export function InteractiveRadarMap({
     return () => {
       map.remove();
       mapInstanceRef.current = null;
-      tileLayerRef.current = null;
       markersLayerRef.current = null;
       carMarkerRef.current = null;
     };
   }, [mapMode]);
-
-  // Switch Map Tile Layer (Carto Dark vs Carto Voyager Daylight)
-  useEffect(() => {
-    const map = mapInstanceRef.current;
-    if (!map || mapMode !== 'street') return;
-
-    if (tileLayerRef.current) {
-      map.removeLayer(tileLayerRef.current);
-    }
-
-    const tileUrl = isDaylight
-      ? 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png'
-      : 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
-
-    const layer = L.tileLayer(tileUrl, {
-      subdomains: 'abcd',
-      maxZoom: 19
-    }).addTo(map);
-
-    tileLayerRef.current = layer;
-  }, [isDaylight, mapMode]);
 
   // Update JAECOO 5 EV Live Car Marker on Leaflet Map
   useEffect(() => {

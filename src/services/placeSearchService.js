@@ -280,6 +280,7 @@ export async function scanNearbyOsmChargers(lat, lng, radiusMeters = 15000, exis
   if (!lat || !lng) return [];
   const query = `[out:json][timeout:12];(node["amenity"="charging_station"](around:${radiusMeters},${lat},${lng});way["amenity"="charging_station"](around:${radiusMeters},${lat},${lng}););out center 45;`;
   const endpoints = [
+    'https://overpass.private.coffee/api/interpreter',
     'https://overpass-api.de/api/interpreter',
     'https://overpass.kumi.systems/api/interpreter'
   ];

@@ -295,6 +295,9 @@ html.theme-daylight ::-webkit-scrollbar-thumb {
   font-family: 'Prompt', sans-serif !important;
   background: #0b1322 !important;
 }
+html:not(.theme-daylight) .leaflet-container .leaflet-tile-pane {
+  filter: invert(95%) hue-rotate(180deg) brightness(90%) contrast(94%) saturate(85%);
+}
 html.theme-daylight .leaflet-container {
   background: #e2e8f0 !important;
 }

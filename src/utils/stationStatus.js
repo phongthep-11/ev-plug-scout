@@ -1,7 +1,7 @@
 // Smart Occupancy, Booking Policy & Real-Time Tariff Analyzer for Thai EV Charging Networks
 
-export const APP_VERSION = 'v3.1.0';
-export const APP_BUILD_LABEL = 'Live Route Map & OSM Scanner • 119+ สถานี';
+export const APP_VERSION = 'v3.1.1';
+export const APP_BUILD_LABEL = 'แผนที่ถนนจริงฟรี 100% (No API Key) • 119+ สถานี';
 
 const WALK_IN_PURE_PROVIDERS = [
   'PEA VOLTA',

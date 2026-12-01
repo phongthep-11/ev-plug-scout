@@ -12,32 +12,26 @@ export function RouteLeafletMap({
   onSelectStop
 }) {
   const [isExpanded, setIsExpanded] = useState(false);
-  const [isDaylight, setIsDaylight] = useState(() =>
-    typeof document !== 'undefined' && document.documentElement.classList.contains('theme-daylight')
-  );
 
   const containerRef = useRef(null);
   const mapRef = useRef(null);
-  const tileRef = useRef(null);
   const overlayLayerRef = useRef(null);
-
-  useEffect(() => {
-    if (typeof document === 'undefined') return;
-    const observer = new MutationObserver(() => {
-      setIsDaylight(document.documentElement.classList.contains('theme-daylight'));
-    });
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
-    return () => observer.disconnect();
-  }, []);
 
   useEffect(() => {
     if (!containerRef.current) return;
     const map = L.map(containerRef.current, {
-      center: [origin?.lat || 13.75, origin?.lng || 100.5],
+      center: [13.75, 100.5],
       zoom: 8,
       zoomControl: false,
       attributionControl: false
     });
+
+    // Free Esri World Street Map (No API Key Required, Thai + English highways, auto dark/light via CSS)
+    L.tileLayer(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+      { maxNativeZoom: 18, maxZoom: 19 }
+    ).addTo(map);
+
     const overlay = L.layerGroup().addTo(map);
     mapRef.current = map;
     overlayLayerRef.current = overlay;
@@ -51,7 +45,6 @@ export function RouteLeafletMap({
     return () => {
       map.remove();
       mapRef.current = null;
-      tileRef.current = null;
       overlayLayerRef.current = null;
     };
   }, []);
@@ -66,19 +59,6 @@ export function RouteLeafletMap({
       } catch {}
     }, 220);
   }, [isExpanded]);
-
-  // Switch tile theme
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
-    if (tileRef.current) map.removeLayer(tileRef.current);
-
-    const tileUrl = isDaylight
-      ? 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png'
-      : 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
-
-    tileRef.current = L.tileLayer(tileUrl, { subdomains: 'abcd', maxZoom: 18 }).addTo(map);
-  }, [isDaylight]);
 
   // Draw OSRM Real Route Polyline + Origin/Waypoint/Destination + Charging Stop Markers
   useEffect(() => {
