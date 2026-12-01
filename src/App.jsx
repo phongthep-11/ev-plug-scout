@@ -141,13 +141,15 @@ export function App() {
   });
   const [autoScoutRadiusKm, setAutoScoutRadiusKm] = useState(() => {
     try {
-      const saved = Number(localStorage.getItem('ev_plug_scout_auto_scout_radius') || '5');
-      return [2, 5, 10].includes(saved) ? saved : 5;
+      const saved = Number(localStorage.getItem('ev_plug_scout_auto_scout_radius') || '2');
+      return [2, 5, 10].includes(saved) ? saved : 2;
     } catch {
-      return 5;
+      return 2;
     }
   });
   const autoScoutAlertedRef = useRef(new Set());
+  const lastAutoAlertAtRef = useRef(0);
+  const lastAutoAlertPosRef = useRef(null);
   const toastTimeoutRef = useRef(null);
 
   const showCoPilotAlertToast = ({ station, title, message, isAvailable = true }) => {
@@ -155,10 +157,11 @@ export function App() {
     setDriveAlertToast({ title, message, station, isAvailable });
     toastTimeoutRef.current = setTimeout(() => {
       setDriveAlertToast(null);
-    }, 12000);
+    }, 10000);
   };
 
   const handleChangeAutoScoutRadius = (km) => {
+    speechService.unlockAudio();
     setAutoScoutRadiusKm(km);
     autoScoutAlertedRef.current.clear();
     try {
@@ -166,11 +169,12 @@ export function App() {
     } catch {}
     soundEffects.playListening();
     if (voiceEnabled) {
-      speechService.speak(`ตั้งระยะ AI แจ้งเตือนตู้ชาร์จ CCS2 ล่วงหน้าเป็น ${km} กิโลเมตรแล้วครับพี่นิค`);
+      speechService.speak(`ตั้งระยะ AI เตือนตู้ CCS2 ล่วงหน้า ${km} กิโลเมตรแล้วครับพี่นิค`);
     }
   };
 
   const handleToggleAutoScout = () => {
+    speechService.unlockAudio();
     const next = !autoScoutEnabled;
     setAutoScoutEnabled(next);
     try {
@@ -178,23 +182,28 @@ export function App() {
     } catch {}
     if (next) {
       autoScoutAlertedRef.current.clear();
+      lastAutoAlertAtRef.current = 0;
+      if (userLocation?.lat && userLocation?.lng) {
+        lastAutoAlertPosRef.current = { lat: userLocation.lat, lng: userLocation.lng };
+      }
       soundEffects.playListening();
-      // Unlock Android WebView TTS & keep screen awake while driving
       if (voiceEnabled) {
         speechService.speak(
-          `เปิดระบบ AI คอยแจ้งเตือนแล้วครับพี่นิค ข้างหน้ามีที่ชาร์จ CCS2 ว่างในระยะ ${autoScoutRadiusKm} กิโลเมตรเมื่อไหร่ ผมจะคอยบอกให้ทันทีครับ`
+          `เปิดระบบ AI คอยเตือนแล้วครับพี่นิค ข้างหน้ามีที่ชาร์จ CCS2 ว่างในระยะ ${autoScoutRadiusKm} กิโลเมตรขณะขับรถ ผมจะบอกทันทีครับ`
         );
       }
       wakeLockService.requestWakeLock().then((ok) => {
         if (ok) setIsWakeLocked(true);
       });
-    } else if (voiceEnabled) {
-      speechService.speak('ปิดระบบ AI คอยแจ้งเตือนชั่วคราวแล้วครับ');
+    } else {
+      speechService.stop();
+      setDriveAlertToast(null);
     }
   };
 
   // Manual 1-Tap AI Co-Pilot Check ("ข้างหน้ามีที่ชาร์จ CCS2 นะ และว่างอยู่")
   const handleAnnounceAheadCcs2Now = (preferredStation = null) => {
+    speechService.unlockAudio();
     let target = preferredStation;
     if (!target) {
       const ccs2FreeList = stations.filter((s) => getStationCcs2Status(s).isCcs2Available);
@@ -735,17 +744,42 @@ export function App() {
       return (a.distanceKm ?? 9999) - (b.distanceKm ?? 9999);
     });
 
-  // Live GPS AI Co-Pilot Effect: Automatically announces upcoming free CCS2 chargers ahead on real roads
+  // Live GPS AI Co-Pilot Effect: Quiet while parked, announces ONLY when driving (>= 15 km/h or moved >= 500m) with 90s cooldown
   useEffect(() => {
     if (!autoScoutEnabled || isSimulating || !userLocation || userLocation.isManual) return;
     const effectiveRadiusKm = batteryPct <= 25 ? Math.max(5, autoScoutRadiusKm) : autoScoutRadiusKm;
 
-    // Reset already-alerted stations once the car moves well past them (supports round trips)
+    // On initial GPS lock (e.g. parked at home/office), record anchor & suppress nearby spam alerts until the car starts moving
+    if (!lastAutoAlertPosRef.current) {
+      lastAutoAlertPosRef.current = { lat: userLocation.lat, lng: userLocation.lng };
+      stations.forEach((s) => {
+        if (s.distanceKm != null && s.distanceKm <= effectiveRadiusKm) {
+          autoScoutAlertedRef.current.add(s.id);
+        }
+      });
+      return;
+    }
+
+    // Reset already-alerted stations once the car moves well past them (supports return trips)
     for (const st of stations) {
-      if (st.distanceKm != null && st.distanceKm > effectiveRadiusKm + 2.5 && autoScoutAlertedRef.current.has(st.id)) {
+      if (st.distanceKm != null && st.distanceKm > effectiveRadiusKm + 3.0 && autoScoutAlertedRef.current.has(st.id)) {
         autoScoutAlertedRef.current.delete(st.id);
       }
     }
+
+    // Anti-spam guard 1: Global 90-second cooldown between automatic alerts
+    const nowMs = Date.now();
+    if (nowMs - lastAutoAlertAtRef.current < 90000) return;
+
+    // Anti-spam guard 2: Only auto-alert while actually driving (>= 15 km/h) OR moved >= 0.5 km since anchor
+    const movedKm = calculateDistance(
+      lastAutoAlertPosRef.current.lat,
+      lastAutoAlertPosRef.current.lng,
+      userLocation.lat,
+      userLocation.lng
+    );
+    const speedKmh = Number(userLocation.speedKmh || 0);
+    if (speedKmh < 15 && movedKm < 0.5) return;
 
     const headingDeg =
       userLocation.headingDeg != null && !Number.isNaN(userLocation.headingDeg)
@@ -771,7 +805,7 @@ export function App() {
               headingDeg,
               s.coordinates?.lat,
               s.coordinates?.lng,
-              85
+              80
             )
           )
         : candidatesInRange;
@@ -779,7 +813,11 @@ export function App() {
     const nearbyCcs2 = aheadInRange[0] || candidatesInRange[0];
     if (!nearbyCcs2) return;
 
-    autoScoutAlertedRef.current.add(nearbyCcs2.id);
+    // Mark all currently nearby stations as seen & update cooldown + anchor so we never chain-alert city clusters
+    candidatesInRange.forEach((s) => autoScoutAlertedRef.current.add(s.id));
+    lastAutoAlertAtRef.current = nowMs;
+    lastAutoAlertPosRef.current = { lat: userLocation.lat, lng: userLocation.lng };
+
     const info = buildAiCoPilotCcs2Message(nearbyCcs2);
     if (!info) return;
 
@@ -1231,7 +1269,7 @@ export function App() {
                     </div>
                     <div className="text-[10px] text-emerald-300 truncate">
                       {autoScoutEnabled
-                        ? `ทำงานอัตโนมัติบนถนนจริง • เตือนล่วงหน้า ${autoScoutRadiusKm} กม.`
+                        ? `เตือนเฉพาะตอนรถวิ่งจริง (เว้น 90 วิ) • ระยะ ${autoScoutRadiusKm} กม.`
                         : 'ปิดอยู่ (แตะเปิดเพื่อให้ AI คอยพูดเตือนขณะขับ)'}
                     </div>
                   </div>

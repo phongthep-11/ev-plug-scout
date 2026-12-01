@@ -1,7 +1,7 @@
 // Smart Occupancy, Booking Policy & Real-Time Tariff Analyzer for Thai EV Charging Networks
 
-export const APP_VERSION = 'v3.2.0';
-export const APP_BUILD_LABEL = 'AI Co-Pilot แจ้งเตือนตู้ CCS2 ว่างข้างหน้า • 119+ สถานี';
+export const APP_VERSION = 'v3.2.1';
+export const APP_BUILD_LABEL = 'AI Co-Pilot เสียงไทยคมชัด (ไม่แจ้งซ้ำ) • 119+ สถานี';
 
 const WALK_IN_PURE_PROVIDERS = [
   'PEA VOLTA',
@@ -364,14 +364,17 @@ export function buildAiCoPilotCcs2Message(station, customDistKm = null) {
   const kwText = station.powerKw ? `กำลังไฟ ${station.powerKw} กิโลวัตต์ ` : '';
 
   if (ccs2.isCcs2Available) {
-    const bookingText = access?.isPureWalkIn
-      ? 'ไม่ต้องจอง ขับเลี้ยวเข้าเสียบชาร์จได้เลยครับ'
-      : 'สามารถแวะเสียบชาร์จได้เลยครับ';
+    const cleanName = String(station.name || '')
+      .replace(/^EV Station PluZ\s*-\s*/i, 'ปตท. พลัส ')
+      .replace(/^PEA VOLTA\s*-\s*/i, 'พีอีเอ โวลต้า ')
+      .replace(/^EA Anywhere\s*-\s*/i, 'อีเอ ')
+      .slice(0, 48);
+    const bookingText = access?.isPureWalkIn ? 'ไม่ต้องจอง เข้าชาร์จได้เลยครับ' : 'เข้าชาร์จได้เลยครับ';
     return {
       isAvailable: true,
       ccs2,
       access,
-      speechText: `พี่นิคครับ ข้างหน้า${distText}มีที่ชาร์จ CCS2 นะครับ ที่ ${station.name} ${kwText}ตอนนี้ว่างอยู่ ${ccs2.freeCcs2} หัว ${bookingText}`,
+      speechText: `พี่นิคครับ ข้างหน้า${distText}มีที่ชาร์จ CCS2 ที่ ${cleanName} ${kwText}ว่างอยู่ ${ccs2.freeCcs2} หัว ${bookingText}`,
       shortTitle: `ข้างหน้า${distText}มีที่ชาร์จ CCS2 ว่างอยู่ (${ccs2.freeCcs2}/${ccs2.totalCcs2} หัว)`,
       shortSub: `${station.name} • ${station.powerKw || 120} kW • ${
         access?.isPureWalkIn ? 'ไม่ต้องจอง' : 'เข้าได้เลย'

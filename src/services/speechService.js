@@ -11,6 +11,19 @@ class SpeechService {
     this.synth = typeof window !== 'undefined' ? window.speechSynthesis : null;
     this.isSpeaking = false;
     this.recognition = null;
+    this.audioEl = null;
+    this.audioQueue = [];
+    this.speakSeq = 0;
+    this._activeUtterance = null;
+    this.cachedVoices = [];
+    if (this.synth) {
+      try {
+        this.cachedVoices = this.synth.getVoices() || [];
+        this.synth.onvoiceschanged = () => {
+          this.cachedVoices = this.synth.getVoices() || [];
+        };
+      } catch {}
+    }
     this.initRecognition();
   }
 
@@ -29,9 +42,111 @@ class SpeechService {
     }
   }
 
+  isAndroidWebViewEnv() {
+    if (typeof navigator === 'undefined') return false;
+    const ua = navigator.userAgent || '';
+    return /;\s*wv\)/i.test(ua) || (Boolean(window?.Capacitor) && /android/i.test(ua));
+  }
+
+  // Prime HTML5 Audio element on user tap so Android WebView/Chrome unlocks audio immediately
+  unlockAudio() {
+    if (typeof window === 'undefined') return;
+    if (!this.audioEl) {
+      const a = new Audio();
+      a.preload = 'auto';
+      a.volume = 1.0;
+      this.audioEl = a;
+    }
+    try {
+      // Short silent WAV data URI primes media playback gesture lock cleanly
+      this.audioEl.src = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+      const p = this.audioEl.play();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch {}
+  }
+
+  splitIntoSpeechChunks(text, maxLen = 155) {
+    const clean = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!clean) return [];
+    if (clean.length <= maxLen) return [clean];
+    const parts = clean.split(/(?<=[.!?]|\s+)/);
+    const chunks = [];
+    let buf = '';
+    for (const part of parts) {
+      if ((buf + part).length > maxLen && buf.trim()) {
+        chunks.push(buf.trim());
+        buf = part;
+      } else {
+        buf += part;
+      }
+    }
+    if (buf.trim()) chunks.push(buf.trim());
+    return chunks;
+  }
+
+  speakWithAudioStream(text, seqId, onStart, onEnd) {
+    if (typeof window === 'undefined') {
+      if (onEnd) onEnd();
+      return;
+    }
+    const chunks = this.splitIntoSpeechChunks(text, 155);
+    if (chunks.length === 0) {
+      if (onEnd) onEnd();
+      return;
+    }
+
+    if (!this.audioEl) {
+      this.audioEl = new Audio();
+      this.audioEl.volume = 1.0;
+    }
+
+    let idx = 0;
+    let started = false;
+
+    const finish = () => {
+      if (this.speakSeq !== seqId) return;
+      this.isSpeaking = false;
+      if (onEnd) onEnd();
+    };
+
+    const playNext = () => {
+      if (this.speakSeq !== seqId) return;
+      if (idx >= chunks.length) {
+        finish();
+        return;
+      }
+      const chunk = chunks[idx++];
+      const url = `https://translate.google.com/translate_tts?ie=UTF-8&tl=th&client=tw-ob&q=${encodeURIComponent(chunk)}`;
+      const audio = this.audioEl;
+      audio.onplay = () => {
+        if (this.speakSeq !== seqId) return;
+        this.isSpeaking = true;
+        if (!started) {
+          started = true;
+          if (onStart) onStart();
+        }
+      };
+      audio.onended = () => {
+        playNext();
+      };
+      audio.onerror = () => {
+        finish();
+      };
+      audio.src = url;
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => {
+          finish();
+        });
+      }
+    };
+
+    playNext();
+  }
+
   getThaiVoice() {
     if (!this.synth) return null;
-    const voices = this.synth.getVoices();
+    const voices = this.synth.getVoices()?.length ? this.synth.getVoices() : this.cachedVoices;
     const thaiVoice = voices.find(
       (v) => v.lang.includes('th') || v.lang.includes('TH') || v.name.toLowerCase().includes('thai')
     );
@@ -39,23 +154,55 @@ class SpeechService {
   }
 
   speak(text, onStart, onEnd) {
-    if (!this.synth) {
-      console.warn('SpeechSynthesis not supported');
-      if (onStart) onStart();
-      if (onEnd) setTimeout(onEnd, 2000);
+    const cleanText = String(text || '').trim();
+    if (!cleanText) return;
+
+    this.stop();
+    const seqId = ++this.speakSeq;
+
+    // Layer 1: Native Android TextToSpeech Bridge (MainActivity.java — works 100% offline & loud on S25 Ultra APK!)
+    const nativeReady =
+      typeof window !== 'undefined' &&
+      window.AndroidNativeTTS &&
+      typeof window.AndroidNativeTTS.speak === 'function' &&
+      (typeof window.AndroidNativeTTS.isReady !== 'function' || window.AndroidNativeTTS.isReady());
+
+    if (nativeReady) {
+      try {
+        this.isSpeaking = true;
+        if (onStart) onStart();
+        window.AndroidNativeTTS.speak(cleanText);
+        const estMs = Math.min(12000, Math.max(2200, cleanText.length * 75));
+        setTimeout(() => {
+          if (this.speakSeq === seqId) {
+            this.isSpeaking = false;
+            if (onEnd) onEnd();
+          }
+        }, estMs);
+        return;
+      } catch (err) {
+        console.warn('AndroidNativeTTS fallback:', err);
+      }
+    }
+
+    // Layer 2: Android WebView (Capacitor OTA before APK reinstall) -> Play real Thai Google Voice MP3 directly
+    if (this.isAndroidWebViewEnv() || !this.synth) {
+      this.speakWithAudioStream(cleanText, seqId, onStart, onEnd);
       return;
     }
 
-    this.synth.cancel();
-    if (this.synth.paused) {
-      try {
-        this.synth.resume();
-      } catch {}
-    }
+    // Layer 3: Browser SpeechSynthesis with 900ms silent-failure watchdog -> auto-fallback to Thai MP3 stream
+    try {
+      if (this.synth.paused) this.synth.resume();
+    } catch {}
 
-    const utterance = new SpeechSynthesisUtterance(text);
+    let didStart = false;
+    let fellBack = false;
+
+    const utterance = new SpeechSynthesisUtterance(cleanText);
+    this._activeUtterance = utterance;
     utterance.lang = 'th-TH';
-    utterance.rate = 1.05;
+    utterance.rate = 1.04;
     utterance.pitch = 1.0;
 
     const voice = this.getThaiVoice();
@@ -63,19 +210,41 @@ class SpeechService {
       utterance.voice = voice;
     }
 
+    const fallbackWatchdog = setTimeout(() => {
+      if (!didStart && !fellBack && this.speakSeq === seqId) {
+        fellBack = true;
+        try {
+          this.synth.cancel();
+        } catch {}
+        this.speakWithAudioStream(cleanText, seqId, onStart, onEnd);
+      }
+    }, 900);
+
     utterance.onstart = () => {
+      didStart = true;
+      clearTimeout(fallbackWatchdog);
+      if (this.speakSeq !== seqId) return;
       this.isSpeaking = true;
       if (onStart) onStart();
     };
 
     utterance.onend = () => {
+      clearTimeout(fallbackWatchdog);
+      if (fellBack || this.speakSeq !== seqId) return;
       this.isSpeaking = false;
+      this._activeUtterance = null;
       if (onEnd) onEnd();
     };
 
-    utterance.onerror = (e) => {
-      console.warn('TTS error:', e);
+    utterance.onerror = () => {
+      clearTimeout(fallbackWatchdog);
+      if (!didStart && !fellBack && this.speakSeq === seqId) {
+        fellBack = true;
+        this.speakWithAudioStream(cleanText, seqId, onStart, onEnd);
+        return;
+      }
       this.isSpeaking = false;
+      this._activeUtterance = null;
       if (onEnd) onEnd();
     };
 
@@ -83,9 +252,23 @@ class SpeechService {
   }
 
   stop() {
+    this.speakSeq += 1;
+    this.isSpeaking = false;
+    if (typeof window !== 'undefined' && window.AndroidNativeTTS && typeof window.AndroidNativeTTS.stop === 'function') {
+      try {
+        window.AndroidNativeTTS.stop();
+      } catch {}
+    }
+    if (this.audioEl) {
+      try {
+        this.audioEl.pause();
+        this.audioEl.currentTime = 0;
+      } catch {}
+    }
     if (this.synth) {
-      this.synth.cancel();
-      this.isSpeaking = false;
+      try {
+        this.synth.cancel();
+      } catch {}
     }
     if (this.recognition) {
       try {

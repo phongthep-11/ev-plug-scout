@@ -628,8 +628,8 @@ export function SavedStationsTab({ stations, userLocation, onSelect, onNavigate,
                 <span className="text-slate-400 font-semibold">{APP_BUILD_LABEL}</span>
               </div>
               <ul className="text-slate-300 space-y-0.5 list-disc list-inside text-[11px]">
-                <li>AI Co-Pilot คอยพูดแจ้งเตือนตู้ชาร์จ CCS2 ว่างข้างหน้าอัตโนมัติ (ตั้งระยะ 2 / 5 / 10 กม. ได้)</li>
-                <li>แถบแจ้งเตือน AI ลอยเหนือทุกหน้าจอ (รวมโหมด Driving HUD) กดนำทางไปตู้ CCS2 ได้ในคลิกเดียว</li>
+                <li>ระบบเสียงพูดภาษาไทย 3 ชั้น (Native Android TTS + Audio Stream + Web TTS) ดังชัดบน S25 Ultra</li>
+                <li>AI Co-Pilot เตือนเฉพาะตอนรถกำลังวิ่งจริง (เว้น 90 วินาที/ครั้ง) ไม่เด้งรบกวนตอนจอดนิ่ง</li>
                 <li>แผนที่ถนนจริงและแผนที่เส้นทาง OSRM ใช้ Esri World Street Map ฟรี 100% (No API Key)</li>
                 <li>สแกนจุดชาร์จ OSM 15 กม., แถบจับเวลาชาร์จลอยทุกหน้า และรายงานความคุ้มค่า CO2 แชร์เข้า LINE</li>
               </ul>
