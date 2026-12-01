@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ev-plug-scout-ota-v2';
+const CACHE_NAME = 'ev-plug-scout-ota-v3';
 
 self.addEventListener('install', () => {
   self.skipWaiting();

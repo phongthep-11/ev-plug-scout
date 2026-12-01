@@ -1,0 +1,71 @@
+name: Weekly Auto-Sync Thailand EV Chargers (Geofabrik OSM)
+
+on:
+  schedule:
+    # Every Monday 03:00 AM Thailand time (Sunday 20:00 UTC)
+    - cron: '0 20 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+jobs:
+  sync-thailand-stations:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Install Osmium Tool
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq osmium-tool
+
+      - name: Download Latest Daily Geofabrik Thailand OSM Extract
+        run: |
+          curl -L --fail --retry 3 --retry-delay 5 \
+            -o /tmp/thailand-latest.osm.pbf \
+            https://download.geofabrik.de/asia/thailand-latest.osm.pbf
+          ls -lh /tmp/thailand-latest.osm.pbf
+
+      - name: Filter EV Charging Stations Across All 77 Provinces
+        run: |
+          osmium tags-filter /tmp/thailand-latest.osm.pbf nwr/amenity=charging_station -o /tmp/ev-raw.osm.pbf --overwrite
+          osmium export /tmp/ev-raw.osm.pbf -f geojson -o /tmp/ev-raw.geojson --overwrite
+          ls -lh /tmp/ev-raw.geojson
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Build Compact Thailand Live EV Station Feed JSON
+        run: node scripts/sync-thailand-osm.mjs /tmp/ev-raw.geojson
+
+      - name: Commit Updated Thailand Feed Back to Main
+        run: |
+          git config user.name "EV Plug Scout Auto-Sync Bot"
+          git config user.email "actions@github.com"
+          if git diff --quiet public/stations-thailand-live.json; then
+            echo "No station feed changes detected."
+          else
+            git add public/stations-thailand-live.json
+            git commit -m "chore(data): auto-sync Thailand EV chargers from Geofabrik OSM [skip ci]"
+            git push
+          fi
+
+      - name: Install Dependencies and Build Live OTA Bundle
+        run: |
+          npm ci
+          npm run build
+
+      - name: Publish Fresh Live Feed and Cloud OTA to GitHub Pages
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./dist
+          force_orphan: true

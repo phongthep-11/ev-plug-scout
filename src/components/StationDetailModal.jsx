@@ -7,7 +7,6 @@ import {
   MapPin,
   Clock,
   ExternalLink,
-  BatteryCharging,
   Flag,
   CheckCircle2,
   AlertTriangle,
@@ -29,6 +28,7 @@ import { soundEffects } from '../services/soundEffects';
 import {
   getStationAccessInfo,
   getProviderAppLink,
+  getProviderHotline,
   STATION_QUICK_TAGS,
   getStationTagsMap,
   toggleStationTag,
@@ -36,21 +36,6 @@ import {
 } from '../utils/stationStatus';
 import { submitCrowdReport } from '../services/crowdReportService';
 import { shareTextOrCopy } from '../utils/shareUtils';
-
-const PROVIDER_HOTLINES = {
-  'EV STATION PLUZ': { phone: '021143350', display: '02-114-3350 (หรือ 1365)', name: 'EV Station PluZ Call Center' },
-  'ON-ION': { phone: '1365', display: '1365 (OR Call Center)', name: 'PTT On-ion Support' },
-  'PEA VOLTA': { phone: '1129', display: '1129 (กฟภ. ตลอด 24 ชม.)', name: 'PEA VOLTA Call Center' },
-  'ALTERVIM': { phone: '020986999', display: '02-098-6999', name: 'Altervim Super Charge Support' },
-  'ELEXA (EGAT)': { phone: '024368955', display: '02-436-8955', name: 'EleXA EGAT Call Center' },
-  'MEA EV': { phone: '1130', display: '1130 (กฟน. ตลอด 24 ชม.)', name: 'MEA EV Call Center' },
-  'EA ANYWHERE': { phone: '020266133', display: '02-026-6133', name: 'EA Anywhere Call Center' },
-  'SHELL RECHARGE': { phone: '026579888', display: '02-657-9888', name: 'Shell Recharge Support' },
-  'EVOLT': { phone: '021147343', display: '02-114-7343 (ตลอด 24 ชม.)', name: 'Evolt Customer Care' },
-  'SHARGE': { phone: '020263599', display: '02-026-3599', name: 'SHARGE Call Center' },
-  'REVERSHARGER': { phone: '021174666', display: '02-117-4666', name: 'RêverSharger Support' },
-  'GWM HYPERCHARGE': { phone: '026688888', display: '02-668-8888', name: 'GWM Call Center' }
-};
 
 const QUICK_MEMO_TAGS = [
   'ถอยจอดชาร์จสะดวก',
@@ -60,11 +45,21 @@ const QUICK_MEMO_TAGS = [
 ];
 
 function getStationHotline(provider = '') {
-  const upper = provider.toUpperCase();
-  for (const [key, val] of Object.entries(PROVIDER_HOTLINES)) {
-    if (upper.includes(key)) return val;
+  const verified = getProviderHotline(provider);
+  if (verified) {
+    return {
+      phone: verified.phone,
+      display: `${verified.displayPhone} (${verified.hours})`,
+      name: verified.name,
+      lineOa: verified.lineOa || ''
+    };
   }
-  return { phone: '021143350', display: '02-114-3350', name: 'ศูนย์ช่วยเหลือตู้ชาร์จ' };
+  return {
+    phone: '020208888',
+    display: '02-020-8888 (24 ชม.)',
+    name: 'JAECOO / OMODA Roadside 24 ชม.',
+    lineOa: ''
+  };
 }
 
 export function StationDetailModal({ station, carData, batteryPct = 80, onClose, onNavigate, onReportStatus, onCompare }) {
@@ -437,53 +432,41 @@ export function StationDetailModal({ station, carData, batteryPct = 80, onClose,
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             {station.plugs.map((plug) => {
-              const isFree = plug.status === 'available';
+              const isCcs2 = String(plug.type || '').toUpperCase().includes('CCS');
               return (
                 <div
                   key={plug.id}
                   className={`p-3 rounded-xl border transition-all ${
-                    isFree
+                    isCcs2
                       ? 'bg-emerald-950/30 border-emerald-500/40'
                       : 'bg-slate-800/50 border-slate-700/60'
                   }`}
                 >
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-white">
                       หัวจ่ายที่ {plug.id} ({plug.type})
                     </span>
                     <span
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                        isFree
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap ${
+                        isCcs2
                           ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                          : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                          : 'bg-slate-700/70 text-slate-300 border border-slate-600'
                       }`}
                     >
-                      {isFree ? 'ว่าง • ไม่มีคนใช้' : 'มีรถกำลังชาร์จ'}
+                      {isCcs2 ? 'รองรับ JAECOO 5 EV' : 'หัวชาร์จ AC'}
                     </span>
                   </div>
 
                   <div className="text-xs text-slate-300 mt-1 font-mono font-bold">{plug.power}</div>
 
-                  {isFree ? (
-                    <div className="mt-2 pt-2 border-t border-emerald-500/20 flex items-center gap-1 text-[11px] text-emerald-300 font-semibold">
-                      <CheckCircle2 size={12} className="text-emerald-400 flex-shrink-0" />
-                      <span>
-                        {access.isPureWalkIn
-                          ? 'ไม่ต้องจอง • ขับเข้าเสียบชาร์จได้เลย'
-                          : 'ไม่มีคิวจอง • เข้าสแกนได้เลย'}
-                      </span>
-                    </div>
-                  ) : (
-                    plug.car && (
-                      <div className="mt-2 pt-2 border-t border-slate-700/60 flex items-center justify-between text-[11px] text-slate-400">
-                        <span className="flex items-center gap-1 text-slate-300">
-                          <BatteryCharging size={13} className="text-amber-400" />
-                          {plug.car}
-                        </span>
-                        <span className="text-amber-300 font-medium">เหลือ ~{plug.remainingMinutes} นาที</span>
-                      </div>
-                    )
-                  )}
+                  <div className="mt-2 pt-2 border-t border-slate-800/80 flex items-center gap-1 text-[11px] text-cyan-300 font-semibold">
+                    <CheckCircle2 size={12} className="text-cyan-400 flex-shrink-0" />
+                    <span>
+                      {access.isPureWalkIn
+                        ? 'Walk-in • เช็กหัวว่างสดในแอปค่าย'
+                        : 'Walk-in / จองได้ • เช็กสดในแอปค่าย'}
+                    </span>
+                  </div>
                 </div>
               );
             })}

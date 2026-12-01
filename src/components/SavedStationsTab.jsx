@@ -18,33 +18,29 @@ import {
   FileText,
   Sun,
   Moon,
-  Sunrise
+  Sunrise,
+  Link2,
+  ClipboardPaste,
+  Database
 } from 'lucide-react';
 import { speechService } from '../services/speechService';
 import { soundEffects } from '../services/soundEffects';
-import { getStationAccessInfo, APP_VERSION, APP_BUILD_LABEL } from '../utils/stationStatus';
+import {
+  getStationAccessInfo,
+  getProviderAppLink,
+  APP_VERSION,
+  APP_BUILD_LABEL
+} from '../utils/stationStatus';
 import { getCrowdCloudUrl, setCrowdCloudUrl, syncCrowdReportsFromCloud } from '../services/crowdReportService';
+import { getLiveFeedMeta, syncThailandLiveFeed } from '../services/liveStationFeedService';
+import { parseGoogleMapsInput } from '../utils/googleMapsLinkParser';
 import { EvSurvivalGuide } from './EvSurvivalGuide';
+import { ChargerSupportSpeedDial } from './ChargerSupportSpeedDial';
 import {
   searchLocalThailandPlaces,
   searchOnlineThailandPlaces,
   calculateHaversineKm
 } from '../services/placeSearchService';
-
-const EMERGENCY_HOTLINES = [
-  { name: 'JAECOO / OMODA Roadside 24 ชม.', phone: '020208888', display: '02-020-8888', badge: 'ศูนย์ช่วยเหลือฉุกเฉินรถ JAECOO', highlight: true },
-  { name: 'EV Station PluZ (ปตท. OR)', phone: '021143350', display: '02-114-3350', badge: 'แจ้งปัญหาตู้ชาร์จ ปตท.' },
-  { name: 'PEA VOLTA (การไฟฟ้าส่วนภูมิภาค)', phone: '1129', display: '1129', badge: 'สายด่วน กฟภ. 24 ชม.' },
-  { name: 'Altervim (โลตัส / แม็คโคร)', phone: '020986999', display: '02-098-6999', badge: 'ศูนย์บริการตู้ Altervim' },
-  { name: 'EleXA (กฟผ. / ปั๊ม PT)', phone: '024368955', display: '02-436-8955', badge: 'ศูนย์บริการตู้ EleXA' },
-  { name: 'MEA EV (การไฟฟ้านครหลวง)', phone: '1130', display: '1130', badge: 'สายด่วน กฟน. 24 ชม.' },
-  { name: 'EA Anywhere', phone: '020266133', display: '02-026-6133', badge: 'ศูนย์บริการตู้ EA' },
-  { name: 'Shell Recharge', phone: '026579888', display: '02-657-9888', badge: 'ศูนย์บริการตู้เชลล์' },
-  { name: 'Evolt (ศูนย์การค้าเซ็นทรัล)', phone: '021147343', display: '02-114-7343', badge: 'ดูแลลูกค้าตลอด 24 ชม.' },
-  { name: 'SHARGE', phone: '020263599', display: '02-026-3599', badge: 'ศูนย์บริการตู้ SHARGE' },
-  { name: 'RêverSharger', phone: '021174666', display: '02-117-4666', badge: 'ศูนย์บริการตู้ Rêver' },
-  { name: 'ตำรวจทางหลวง / มอเตอร์เวย์', phone: '1193', display: '1193', badge: 'เหตุด่วนบนทางหลวง 24 ชม.' }
-];
 
 export function SavedStationsTab({ stations, userLocation, onSelect, onNavigate, themeMode = 'dark', onChangeThemeMode }) {
   const [activeSubMenu, setActiveSubMenu] = useState('emergency'); // 'emergency' | 'saved' | 'ota'
@@ -79,14 +75,25 @@ export function SavedStationsTab({ stations, userLocation, onSelect, onNavigate,
   const [newStationProvince, setNewStationProvince] = useState('นนทบุรี');
   const [newStationProvider, setNewStationProvider] = useState('EV STATION PLUZ');
   const [newStationKw, setNewStationKw] = useState('160');
+  const [newStationPlugs, setNewStationPlugs] = useState('2');
+  const [mapsLinkInput, setMapsLinkInput] = useState('');
+  const [mapsParseMsg, setMapsParseMsg] = useState('');
   const [selectedCoords, setSelectedCoords] = useState(null);
   const [placeSuggestions, setPlaceSuggestions] = useState([]);
   const [showPlaceDropdown, setShowPlaceDropdown] = useState(false);
   const [feedbackMsg, setFeedbackMsg] = useState('');
   const [backupCodeText, setBackupCodeText] = useState('');
   const [crowdCloudUrlInput, setCrowdCloudUrlInput] = useState(() => getCrowdCloudUrl());
+  const [liveFeedMeta, setLiveFeedMeta] = useState(() => getLiveFeedMeta());
+  const [isSyncingLiveFeed, setIsSyncingLiveFeed] = useState(false);
 
   const searchTimerRef = useRef(null);
+
+  useEffect(() => {
+    const onFeedUpdated = () => setLiveFeedMeta(getLiveFeedMeta());
+    window.addEventListener('ev-live-feed-updated', onFeedUpdated);
+    return () => window.removeEventListener('ev-live-feed-updated', onFeedUpdated);
+  }, []);
 
   useEffect(() => {
     try {
@@ -97,6 +104,7 @@ export function SavedStationsTab({ stations, userLocation, onSelect, onNavigate,
   useEffect(() => {
     try {
       localStorage.setItem('ev_plug_scout_custom_stations', JSON.stringify(customStations));
+      window.dispatchEvent(new Event('ev-custom-stations-updated'));
     } catch { }
   }, [customStations]);
 
@@ -144,6 +152,69 @@ export function SavedStationsTab({ stations, userLocation, onSelect, onNavigate,
     }
   };
 
+  const handleParseMapsLink = (rawText) => {
+    setMapsLinkInput(rawText);
+    if (!rawText.trim()) {
+      setMapsParseMsg('');
+      return;
+    }
+    const parsed = parseGoogleMapsInput(rawText);
+    if (parsed.provider) setNewStationProvider(parsed.provider);
+    if (parsed.powerKw) setNewStationKw(String(parsed.powerKw));
+    if (parsed.name && !newStationName.trim()) {
+      setNewStationName(parsed.name);
+    }
+
+    if (parsed.ok) {
+      setSelectedCoords({ lat: parsed.lat, lng: parsed.lng });
+      if (parsed.name) setNewStationName(parsed.name);
+      setMapsParseMsg(
+        `ดูดพิกัดสำเร็จ (${parsed.lat.toFixed(4)}, ${parsed.lng.toFixed(4)})${parsed.provider ? ` • ค่าย ${parsed.provider}` : ''} กดบันทึกหมุดได้เลย!`
+      );
+      soundEffects.playListening();
+    } else {
+      setMapsParseMsg(parsed.reason || '');
+    }
+  };
+
+  const handlePasteMapsFromClipboard = async () => {
+    try {
+      if (navigator.clipboard?.readText) {
+        const clip = await navigator.clipboard.readText();
+        if (clip && clip.trim()) {
+          handleParseMapsLink(clip);
+          return;
+        }
+      }
+      setMapsParseMsg('กรุณาแตะค้างในช่องแล้วกด "วาง (Paste)" ลิงก์ Google Maps ได้เลยครับ');
+    } catch {
+      setMapsParseMsg('กรุณาแตะค้างในช่องแล้วกด "วาง (Paste)" ลิงก์ Google Maps ได้เลยครับ');
+    }
+  };
+
+  const handleManualSyncLiveFeed = async () => {
+    setIsSyncingLiveFeed(true);
+    soundEffects.playListening();
+    const res = await syncThailandLiveFeed({ force: true });
+    setLiveFeedMeta(getLiveFeedMeta());
+    setIsSyncingLiveFeed(false);
+    if (res.ok) {
+      setFeedbackMsg(
+        res.totalCount > 0
+          ? `ซิงก์ฐานข้อมูลตู้เปิดใหม่ทั่วไทยสำเร็จ: รวมเพิ่มอีก ${res.totalCount} ตู้ (${res.dcCount} ตู้ DC CCS2)`
+          : 'เชื่อมต่อฐานข้อมูล Cloud สำเร็จแล้ว (กำลังรอรอบซิงก์จาก Geofabrik Thailand)'
+      );
+      speechService.speak(
+        res.totalCount > 0
+          ? `อัปเดตฐานข้อมูลตู้ชาร์จเปิดใหม่ทั่วไทยอีก ${res.totalCount} สถานีเรียบร้อยแล้วครับพี่นิค`
+          : 'เชื่อมต่อฐานข้อมูลตู้ชาร์จเรียบร้อยแล้วครับ'
+      );
+    } else {
+      setFeedbackMsg(res.error || 'ไม่สามารถซิงก์ข้อมูลได้ขณะนี้');
+    }
+    setTimeout(() => setFeedbackMsg(''), 4500);
+  };
+
   const handleAddCustomStation = (e) => {
     e.preventDefault();
     if (!newStationName.trim()) return;
@@ -156,43 +227,52 @@ export function SavedStationsTab({ stations, userLocation, onSelect, onNavigate,
       userLocation?.lat && userLocation?.lng
         ? Math.max(0.3, Math.round(calculateHaversineKm(userLocation.lat, userLocation.lng, coords.lat, coords.lng) * 1.28 * 10) / 10)
         : 2.5;
+    const kwVal = Number(newStationKw) || 120;
+    const isDc = kwVal >= 40;
+    const plugCount = Math.min(12, Math.max(1, Number(newStationPlugs) || 2));
+    const appLink = getProviderAppLink(newStationProvider);
 
     const customObj = {
       id: `custom-${Date.now()}`,
       name: newStationName.trim(),
       province: newStationProvince.trim() || 'นนทบุรี',
-      googleMapsQuery: `${newStationName.trim()} ${newStationProvince.trim()}`.trim(),
+      googleMapsQuery: `${newStationName.trim()} ${coords.lat.toFixed(5)},${coords.lng.toFixed(5)}`,
       provider: newStationProvider,
       providerTheme: {
         bg: 'bg-emerald-950/70',
         text: 'text-emerald-300',
         border: 'border-emerald-500/40'
       },
-      power: `${newStationKw} kW DC`,
-      powerKw: Number(newStationKw) || 120,
-      availablePlugs: 2,
-      totalPlugs: 2,
+      power: `${kwVal} kW ${isDc ? 'DC' : 'AC'}`,
+      powerKw: kwVal,
+      availablePlugs: plugCount,
+      totalPlugs: plugCount,
       waitingQueue: 0,
       distanceKm: distKm,
       travelTime: `${Math.max(2, Math.round(distKm * 1.1))} นาที`,
       address: `หมุดส่วนตัว (${newStationProvince})`,
       coordinates: coords,
-      plugs: [
-        { id: 1, type: 'CCS2', power: `${newStationKw} kW DC`, status: 'available', car: null },
-        { id: 2, type: 'CCS2', power: `${newStationKw} kW DC`, status: 'available', car: null }
-      ],
-      pricing: { onPeak: '7.70 บาท/kWh', offPeak: '4.70 บาท/kWh', note: 'หมุดสถานีชาร์จที่บันทึกไว้เอง' },
-      amenities: ['สถานีชาร์จประจำ'],
-      providerAppUrl: 'https://www.google.com/maps',
+      plugs: Array.from({ length: plugCount }, (_, idx) => ({
+        id: idx + 1,
+        type: isDc ? 'CCS2' : 'Type 2 AC',
+        power: `${kwVal} kW ${isDc ? 'DC' : 'AC'}`,
+        status: 'available',
+        car: null
+      })),
+      pricing: { onPeak: '7.50 บาท/kWh', offPeak: '4.70 บาท/kWh', note: 'หมุดสถานีชาร์จที่บันทึกไว้เอง (เช็กเรทสดในแอปค่าย)' },
+      amenities: ['หมุดสถานีส่วนตัว'],
+      providerAppUrl: appLink.openUrl,
       isCustom: true
     };
 
     setCustomStations((prev) => [customObj, ...prev]);
     setNewStationName('');
+    setMapsLinkInput('');
+    setMapsParseMsg('');
     setSelectedCoords(null);
     setShowPlaceDropdown(false);
-    setFeedbackMsg(`บันทึกหมุด "${customObj.name}" (ห่าง ${distKm} กม.) ลงในเครื่องเรียบร้อยแล้ว`);
-    setTimeout(() => setFeedbackMsg(''), 3500);
+    setFeedbackMsg(`บันทึกหมุด "${customObj.name}" (${plugCount} หัว • ห่าง ${distKm} กม.) ลงในหน้าแรกและแผนที่แล้ว`);
+    setTimeout(() => setFeedbackMsg(''), 3800);
   };
 
   const handleDeleteCustom = (id) => {
@@ -324,54 +404,11 @@ export function SavedStationsTab({ stations, userLocation, onSelect, onNavigate,
         </div>
       )}
 
-      {/* SUB-MENU 1: Offline JAECOO 5 EV Survival Pocket Guide + 12-Brand Emergency Call Center Hub */}
+      {/* SUB-MENU 1: Offline JAECOO 5 EV Survival Pocket Guide + 1-Tap Verified Charger Support Speed Dial */}
       {activeSubMenu === 'emergency' && (
         <div className="space-y-4 animate-fade-in">
+          <ChargerSupportSpeedDial />
           <EvSurvivalGuide />
-
-          <div className="p-4 rounded-3xl bg-gradient-to-br from-[#1d1422] to-[#0d101b] border border-rose-500/35 space-y-3 shadow-xl">
-            <div>
-              <h3 className="text-sm font-extrabold text-white flex items-center gap-2">
-                <PhoneCall size={17} className="text-rose-400" />
-                <span>ศูนย์ช่วยเหลือฉุกเฉิน EV และสายด่วนตู้ชาร์จ 12 ค่าย</span>
-              </h3>
-              <p className="text-[11px] text-slate-300 mt-0.5">
-                กดที่รายการเพื่อโทรออกทันทีเมื่อพบปัญหาดึงสายชาร์จไม่ออก ตู้ชาร์จค้าง หรือต้องการรถสไลด์ฉุกเฉิน
-              </p>
-            </div>
-
-            <div className="p-3 rounded-2xl bg-slate-950/85 border border-slate-800 text-xs text-slate-300 leading-relaxed">
-              <b className="text-emerald-400">วิธีปลดล็อกหัวชาร์จ JAECOO 5 EV เบื้องต้น:</b> กดปุ่ม{' '}
-              <b className="text-white">"ปลดล็อกรถ"</b> บนกุญแจรีโมทซ้ำ 2 ครั้ง หรือกดหยุดการชาร์จบนหน้าจอกลางรถก่อนดึงหัวจ่าย CCS2
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {EMERGENCY_HOTLINES.map((item, idx) => (
-                <a
-                  key={idx}
-                  href={`tel:${item.phone}`}
-                  className={`p-3 rounded-2xl border flex items-center justify-between gap-2 transition active:scale-95 ${item.highlight
-                    ? 'bg-emerald-950/50 border-emerald-500/50 text-white'
-                    : 'bg-slate-950/85 border-slate-800 hover:border-slate-700 text-slate-200'
-                    }`}
-                >
-                  <div className="min-w-0">
-                    <div className="text-xs font-extrabold truncate">{item.name}</div>
-                    <span className="text-[10px] text-slate-400 block mt-0.5">{item.badge}</span>
-                  </div>
-                  <span
-                    className={`px-2.5 py-1.5 rounded-xl font-mono text-xs font-extrabold flex items-center gap-1.5 flex-shrink-0 ${item.highlight
-                      ? 'bg-emerald-500 text-slate-950'
-                      : 'bg-rose-500/15 border border-rose-500/35 text-rose-300'
-                      }`}
-                  >
-                    <PhoneCall size={12} />
-                    <span>{item.display}</span>
-                  </span>
-                </a>
-              ))}
-            </div>
-          </div>
         </div>
       )}
 
@@ -385,7 +422,7 @@ export function SavedStationsTab({ stations, userLocation, onSelect, onNavigate,
             <div className="flex items-center justify-between gap-2">
               <div className="text-xs font-extrabold text-white flex items-center gap-1.5">
                 <Plus size={15} className="text-emerald-400" />
-                <span>เพิ่มหมุดสถานีชาร์จประจำลงในเครื่อง (ค้นหาพิกัดจริงได้):</span>
+                <span>เพิ่มตู้เปิดใหม่ใน 3 วิ (วางลิงก์ Google Maps / GPS รถ):</span>
               </div>
 
               <button
@@ -394,8 +431,42 @@ export function SavedStationsTab({ stations, userLocation, onSelect, onNavigate,
                 className="px-2.5 py-1 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-[10px] font-extrabold flex items-center gap-1 active:scale-95 transition whitespace-nowrap"
               >
                 <LocateFixed size={12} />
-                <span>ใช้พิกัดรถตอนนี้ (GPS)</span>
+                <span>ใช้พิกัดรถตอนนี้</span>
               </button>
+            </div>
+
+            {/* 3-Second Google Maps Link Auto-Pin Parser */}
+            <div className="p-2.5 rounded-2xl bg-cyan-950/35 border border-cyan-500/40 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-extrabold text-cyan-300 flex items-center gap-1.5">
+                  <Link2 size={13} />
+                  <span>วางลิงก์ Google Maps หรือตัวเลขพิกัด (ดูดพิกัด + ค่ายอัตโนมัติ)</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={handlePasteMapsFromClipboard}
+                  className="px-2 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/50 text-cyan-200 text-[10px] font-extrabold flex items-center gap-1 active:scale-95 transition whitespace-nowrap"
+                >
+                  <ClipboardPaste size={11} />
+                  <span>วางจากคลิปบอร์ด</span>
+                </button>
+              </div>
+              <input
+                type="text"
+                value={mapsLinkInput}
+                onChange={(e) => handleParseMapsLink(e.target.value)}
+                placeholder="วางลิงก์เช่น https://www.google.com/maps/place/... หรือพิกัด 13.8434, 100.4034"
+                className="w-full bg-slate-950/90 border border-slate-700/80 rounded-xl px-3 py-2 text-[11px] text-white focus:outline-none focus:border-cyan-400"
+              />
+              {mapsParseMsg && (
+                <p
+                  className={`text-[10px] font-semibold leading-snug ${
+                    selectedCoords ? 'text-emerald-300' : 'text-amber-300'
+                  }`}
+                >
+                  {mapsParseMsg}
+                </p>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 relative">
@@ -459,7 +530,7 @@ export function SavedStationsTab({ stations, userLocation, onSelect, onNavigate,
               </div>
             )}
 
-            <div className="grid grid-cols-3 gap-2 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
               <select
                 value={newStationProvider}
                 onChange={(e) => setNewStationProvider(e.target.value)}
@@ -468,14 +539,18 @@ export function SavedStationsTab({ stations, userLocation, onSelect, onNavigate,
                 <option value="EV STATION PLUZ">EV Station PluZ</option>
                 <option value="PEA VOLTA">PEA VOLTA</option>
                 <option value="ALTERVIM">Altervim</option>
-                <option value="ELEXA (EGAT)">EleXA</option>
+                <option value="ELEXA (EGAT)">EleXA (EGAT)</option>
                 <option value="MEA EV">MEA EV</option>
                 <option value="EA ANYWHERE">EA Anywhere</option>
                 <option value="SHELL RECHARGE">Shell Recharge</option>
-                <option value="EVOLT">Evolt / On-ion</option>
+                <option value="EVOLT">Evolt</option>
+                <option value="ON-ION">ON-ION</option>
                 <option value="SHARGE">SHARGE</option>
                 <option value="REVERSHARGER">RêverSharger</option>
+                <option value="TESLA SUPERCHARGER">Tesla Supercharger</option>
+                <option value="MG SUPER CHARGE">MG Super Charge</option>
                 <option value="GWM HYPERCHARGE">GWM HyperCharge</option>
+                <option value="SPARK EV">Spark EV</option>
               </select>
 
               <select
@@ -484,10 +559,23 @@ export function SavedStationsTab({ stations, userLocation, onSelect, onNavigate,
                 className="bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-2 text-xs text-slate-200"
               >
                 <option value="360">360 kW DC</option>
+                <option value="250">250 kW DC</option>
                 <option value="160">160 kW DC</option>
                 <option value="120">120 kW DC</option>
-                <option value="50">50 kW DC</option>
+                <option value="60">60 kW DC</option>
+                <option value="22">22 kW AC</option>
                 <option value="7">7.4 kW AC</option>
+              </select>
+
+              <select
+                value={newStationPlugs}
+                onChange={(e) => setNewStationPlugs(e.target.value)}
+                className="bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-2 text-xs text-slate-200"
+              >
+                <option value="2">2 หัวชาร์จ</option>
+                <option value="4">4 หัวชาร์จ</option>
+                <option value="6">6 หัวชาร์จ</option>
+                <option value="8">8 หัวชาร์จ</option>
               </select>
 
               <button
@@ -638,11 +726,49 @@ export function SavedStationsTab({ stations, userLocation, onSelect, onNavigate,
                 <span className="text-slate-400 font-semibold">{APP_BUILD_LABEL}</span>
               </div>
               <ul className="text-slate-300 space-y-0.5 list-disc list-inside text-[11px]">
-                <li>Honest Occupancy Mode: แสดง "โอกาสว่างโดยประมาณ (~XX%)" ตามช่วงเวลาจริง (ไม่สุ่มหัวว่างปลอม)</li>
-                <li>ปุ่ม 1 คลิก "เช็กสดแอปค่าย" (PluZ/PEA/EleXA/Altervim) บนการ์ดสถานีและแผนที่เพื่อเช็กหัวว่างจริง 100%</li>
-                <li>Live Crowdsource รายงานหน้างานแบบมีเวลาจริง (เช่น 5 นาทีที่แล้ว) + แชร์เข้า LINE & ซิงค์คลาวด์ข้ามเครื่องได้</li>
-                <li>โหมดหนีคิวเทศกาล (30% Reserve + จองสล็อต ETA), Android Auto HUD และคู่มือฉุกเฉิน JAECOO 5 EV ออฟไลน์</li>
+                <li>หุ่นยนต์อัปเดตตู้ชาร์จเปิดใหม่ทั่วไทย 77 จังหวัดอัตโนมัติทุกสัปดาห์ (Geofabrik OSM Cloud Sync) พร้อมเก็บแคชออฟไลน์</li>
+                <li>วางลิงก์ Google Maps ดูดพิกัด + ค่าย + กำลังไฟ ปักหมุดตู้เปิดใหม่ใน 3 วินาที ผูกปุ่มเช็กสดแอปค่ายให้อัตโนมัติ</li>
+                <li>ศูนย์รวมเบอร์โทรแก้ตู้ค้างทุกค่ายในไทย (1-Tap Speed Dial) ยืนยันเบอร์ทางการครบทุกเครือข่าย + โทรตรงจากหน้าสถานี</li>
+                <li>Honest Occupancy Mode, Live Timestamped Crowdsource, โหมดหนีคิวเทศกาล และ Android Auto HUD</li>
               </ul>
+            </div>
+
+            {/* Auto-Synced Nationwide Thailand EV Station Database Status Card */}
+            <div className="p-3 rounded-2xl bg-emerald-950/35 border border-emerald-500/40 space-y-2 text-xs">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="font-extrabold text-emerald-300 flex items-center gap-1.5">
+                    <Database size={14} />
+                    <span>ฐานข้อมูลตู้ชาร์จเปิดใหม่ทั่วไทย 77 จังหวัด (Auto-Sync)</span>
+                  </div>
+                  <p className="text-[11px] text-slate-300 mt-0.5">
+                    ดึงตู้เปิดใหม่เพิ่มเติมจาก Geofabrik Thailand อัตโนมัติทุกวันจันทร์ 03:00 น. ฟรี 100% และเก็บลงเครื่องไว้ใช้ตอนไม่มีเน็ตได้
+                  </p>
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5 text-center">
+                <div className="p-2 rounded-xl bg-slate-950/85 border border-slate-800">
+                  <div className="text-sm font-mono font-extrabold text-white">{stations.length}</div>
+                  <div className="text-[10px] text-slate-400">รวมทั้งหมดในแอป</div>
+                </div>
+                <div className="p-2 rounded-xl bg-slate-950/85 border border-slate-800">
+                  <div className="text-sm font-mono font-extrabold text-emerald-400">+{liveFeedMeta.totalCount}</div>
+                  <div className="text-[10px] text-slate-400">ตู้ซิงก์ทั่วไทย (DC {liveFeedMeta.dcCount})</div>
+                </div>
+                <div className="p-2 rounded-xl bg-slate-950/85 border border-slate-800">
+                  <div className="text-[11px] font-extrabold text-cyan-300 truncate">{liveFeedMeta.updatedDateTh}</div>
+                  <div className="text-[10px] text-slate-400">อัปเดตล่าสุด</div>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isSyncingLiveFeed}
+                onClick={handleManualSyncLiveFeed}
+                className="w-full py-2 px-3 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-emerald-200 font-extrabold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition"
+              >
+                <RefreshCw size={13} className={isSyncingLiveFeed ? 'animate-spin' : ''} />
+                <span>{isSyncingLiveFeed ? 'กำลังดึงตู้ชาร์จเปิดใหม่ทั่วไทย...' : 'ดึงตู้ชาร์จเปิดใหม่ทั่วไทยตอนนี้'}</span>
+              </button>
             </div>
 
             {/* Theme Mode Selector (Dark / Daylight / Auto) */}

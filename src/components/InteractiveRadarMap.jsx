@@ -201,7 +201,7 @@ export function InteractiveRadarMap({
     carMarkerRef.current = L.marker([centerLat, centerLng], { icon: carIcon, zIndexOffset: 1000 }).addTo(map);
   }, [centerLat, centerLng, mapMode]);
 
-  // Render ALL 119 Filtered EV Station Pins on Leaflet Map
+  // Render Nearest 160 Filtered EV Station Pins on Leaflet Map (keeps mobile WebView 60fps even with 1,000+ nationwide stations)
   useEffect(() => {
     const layer = markersLayerRef.current;
     const map = mapInstanceRef.current;
@@ -209,7 +209,12 @@ export function InteractiveRadarMap({
 
     layer.clearLayers();
 
-    filteredMapStations.forEach((st) => {
+    const visiblePins = filteredMapStations.slice(0, 160);
+    if (activeStation && !visiblePins.some((s) => s.id === activeStation.id)) {
+      visiblePins.unshift(activeStation);
+    }
+
+    visiblePins.forEach((st) => {
       const lat = st.coordinates?.lat ?? st.lat;
       const lng = st.coordinates?.lng ?? st.lng;
       if (lat == null || lng == null) return;

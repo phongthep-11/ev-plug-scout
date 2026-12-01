@@ -50,6 +50,13 @@ import {
 } from './utils/stationStatus';
 import { syncCrowdReportsFromCloud } from './services/crowdReportService';
 import {
+  loadCachedLiveStations,
+  loadCustomStationsFromStorage,
+  mergeStationCatalogs,
+  syncThailandLiveFeed,
+  getLiveFeedMeta
+} from './services/liveStationFeedService';
+import {
   searchLocalThailandPlaces,
   searchOnlineThailandPlaces,
   reverseGeocodeThailand
@@ -130,7 +137,11 @@ function getAreaNameFromCoords(lat, lng) {
 }
 
 export function App() {
-  const [stations, setStations] = useState(INITIAL_STATIONS);
+  const [stations, setStations] = useState(() =>
+    mergeStationCatalogs(INITIAL_STATIONS, loadCachedLiveStations(), loadCustomStationsFromStorage())
+  );
+  const [liveFeedMeta, setLiveFeedMeta] = useState(() => getLiveFeedMeta());
+  const [visibleStationLimit, setVisibleStationLimit] = useState(30);
   const [selectedStation, setSelectedStation] = useState(null);
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
   const [isDrivingHudOpen, setIsDrivingHudOpen] = useState(false);
@@ -141,16 +152,53 @@ export function App() {
   const [isBatteryPickerOpen, setIsBatteryPickerOpen] = useState(false);
   const [stationTagsMap, setStationTagsMap] = useState(() => getStationTagsMap());
   const [crowdVersion, setCrowdVersion] = useState(0);
+  const userLocationRef = useRef(null);
+  const selectedRouteIdRef = useRef('all');
+
+  const getStationPoolForRoute = (routeId) => {
+    const customList = loadCustomStationsFromStorage();
+    if (!routeId || routeId === 'all') {
+      return mergeStationCatalogs(ALL_STATIONS_FLAT, loadCachedLiveStations(), customList);
+    }
+    return mergeStationCatalogs(ALL_STATIONS[routeId] || ALL_STATIONS_FLAT, [], customList);
+  };
 
   useEffect(() => {
     const syncTags = () => setStationTagsMap(getStationTagsMap());
     const syncCrowd = () => setCrowdVersion((v) => v + 1);
+    const reloadStationCatalog = () => {
+      setLiveFeedMeta(getLiveFeedMeta());
+      const pool = getStationPoolForRoute(selectedRouteIdRef.current);
+      const coords = userLocationRef.current;
+      if (coords?.lat && coords?.lng) {
+        const updated = pool.map((s) => {
+          const dist = calculateRoadDistance(coords.lat, coords.lng, s.coordinates.lat, s.coordinates.lng);
+          const minutes = Math.max(1, Math.round((dist / 50) * 60));
+          const travelTime =
+            minutes > 60
+              ? `ประมาณ ${Math.floor(minutes / 60)} ชม. ${minutes % 60} นาที`
+              : `ประมาณ ${minutes} นาที`;
+          return { ...s, distanceKm: dist, travelTime, isNextOnRoute: false };
+        });
+        updated.sort((a, b) => (a.distanceKm ?? 9999) - (b.distanceKm ?? 9999));
+        if (updated.length > 0) updated[0].isNextOnRoute = true;
+        setStations(updated);
+      } else {
+        setStations(pool);
+      }
+    };
+
     window.addEventListener('ev-station-tags-updated', syncTags);
     window.addEventListener('ev-crowd-reports-updated', syncCrowd);
+    window.addEventListener('ev-live-feed-updated', reloadStationCatalog);
+    window.addEventListener('ev-custom-stations-updated', reloadStationCatalog);
     syncCrowdReportsFromCloud();
+    syncThailandLiveFeed();
     return () => {
       window.removeEventListener('ev-station-tags-updated', syncTags);
       window.removeEventListener('ev-crowd-reports-updated', syncCrowd);
+      window.removeEventListener('ev-live-feed-updated', reloadStationCatalog);
+      window.removeEventListener('ev-custom-stations-updated', reloadStationCatalog);
     };
   }, []);
 
@@ -490,13 +538,12 @@ export function App() {
     }
 
     const coords = { lat, lng, areaName: name, isManual: true };
+    userLocationRef.current = coords;
     setUserLocation(coords);
     setGpsAccuracy(5);
     setIsRealGpsActive(true);
     
-    const targetList = (selectedRouteId === 'all' || !selectedRouteId)
-      ? ALL_STATIONS_FLAT
-      : (ALL_STATIONS[selectedRouteId] || ALL_STATIONS_FLAT);
+    const targetList = getStationPoolForRoute(selectedRouteId);
 
     setStations(calculateStationDistances(targetList, coords));
     soundEffects.playListening();
@@ -522,6 +569,7 @@ export function App() {
           speedKmh: speed != null && speed >= 0 ? Math.round(speed * 3.6) : 0,
           headingDeg: heading != null && !Number.isNaN(heading) ? Math.round(heading) : null
         };
+        userLocationRef.current = coords;
         setUserLocation(coords);
         setGpsAccuracy(Math.round(accuracy));
         setIsRealGpsActive(true);
@@ -529,13 +577,15 @@ export function App() {
 
         reverseGeocodeThailand(latitude, longitude).then(addr => {
           if (addr) {
-            setUserLocation(prev => prev && !prev.isManual ? { ...prev, areaName: addr } : prev);
+            setUserLocation(prev => {
+              const next = prev && !prev.isManual ? { ...prev, areaName: addr } : prev;
+              userLocationRef.current = next;
+              return next;
+            });
           }
         });
 
-        const targetList = (selectedRouteId === 'all' || !selectedRouteId)
-          ? ALL_STATIONS_FLAT
-          : (ALL_STATIONS[selectedRouteId] || ALL_STATIONS_FLAT);
+        const targetList = getStationPoolForRoute(selectedRouteIdRef.current);
 
         setStations(calculateStationDistances(targetList, coords));
       },
@@ -561,11 +611,13 @@ export function App() {
         };
         setUserLocation(prev => {
           if (prev?.isManual) return prev;
-          return {
+          const next = {
             ...coords,
             areaName: prev?.areaName,
             headingDeg: coords.headingDeg != null ? coords.headingDeg : prev?.headingDeg ?? null
           };
+          userLocationRef.current = next;
+          return next;
         });
         setGpsAccuracy(Math.round(accuracy));
         setIsRealGpsActive(true);
@@ -597,13 +649,10 @@ export function App() {
   }, []);
 
   const handleSelectRoute = (routeId) => {
+    selectedRouteIdRef.current = routeId || 'all';
     setSelectedRouteId(routeId);
-    let targetList = [];
-    if (!routeId || routeId === 'all') {
-      targetList = ALL_STATIONS_FLAT;
-    } else {
-      targetList = ALL_STATIONS[routeId] || ALL_STATIONS.bkk;
-    }
+    setVisibleStationLimit(30);
+    const targetList = getStationPoolForRoute(routeId);
 
     setStations(calculateStationDistances(targetList, userLocation));
 
@@ -633,11 +682,10 @@ export function App() {
         geoWatchIdRef.current = null;
       }
       setIsRealGpsActive(false);
+      userLocationRef.current = null;
       setUserLocation(null);
       setGpsAccuracy(null);
-      const targetList = (selectedRouteId === 'all' || !selectedRouteId)
-        ? ALL_STATIONS_FLAT
-        : (ALL_STATIONS[selectedRouteId] || ALL_STATIONS_FLAT);
+      const targetList = getStationPoolForRoute(selectedRouteId);
       setStations(targetList);
       if (voiceEnabled) speechService.speak('ปิดระบบติดตาม GPS ชั่วคราว');
     } else {
@@ -660,11 +708,12 @@ export function App() {
     };
   }, []);
 
-  // Honest Refresh: Never fakes random plug counts — syncs real cloud crowdsource reports & recalculates time-based probabilities
+  // Honest Refresh: Never fakes random plug counts — syncs real cloud crowdsource reports & live nationwide station feed
   const handleRefresh = async () => {
     setIsRefreshing(true);
     soundEffects.playListening();
-    await syncCrowdReportsFromCloud();
+    await Promise.all([syncCrowdReportsFromCloud(), syncThailandLiveFeed({ force: true })]);
+    setLiveFeedMeta(getLiveFeedMeta());
     setCrowdVersion((v) => v + 1);
     setTimeout(() => {
       setIsRefreshing(false);
@@ -1667,13 +1716,18 @@ export function App() {
 
             {/* 4. CRISP 1-ROW LIST BAR: Count | Card/Radar | Compare 2 Stations */}
             <div className="flex items-center justify-between gap-2 pt-0.5">
-              <div className="text-white font-extrabold text-sm flex items-center gap-1.5">
-                <span>สถานีชาร์จ ({filteredStations.length})</span>
+              <div className="text-white font-extrabold text-sm flex items-center gap-1.5 min-w-0">
+                <span className="truncate">สถานีชาร์จ ({filteredStations.length})</span>
+                {liveFeedMeta?.totalCount > 0 && (
+                  <span className="hidden sm:inline-flex px-2 py-0.5 rounded-lg bg-cyan-500/15 border border-cyan-500/35 text-[10px] font-bold text-cyan-300 whitespace-nowrap">
+                    ซิงก์ทั่วไทย {liveFeedMeta.updatedDateTh}
+                  </span>
+                )}
                 <button
                   onClick={handleRefresh}
                   disabled={isRefreshing}
-                  title="รีเฟรชสถานะหัวชาร์จ"
-                  className="p-1.5 rounded-lg bg-slate-900 border border-slate-800 text-emerald-400 active:scale-95 transition"
+                  title="รีเฟรชรายงานสดและดึงตู้เปิดใหม่ทั่วไทย"
+                  className="p-1.5 rounded-lg bg-slate-900 border border-slate-800 text-emerald-400 active:scale-95 transition flex-shrink-0"
                 >
                   <RotateCw size={12} className={isRefreshing ? 'animate-spin' : ''} />
                 </button>
@@ -1726,7 +1780,7 @@ export function App() {
               </Suspense>
             ) : (
               <div className="space-y-4 pt-1">
-                {filteredStations.map((station) => (
+                {filteredStations.slice(0, visibleStationLimit).map((station) => (
                   <StationCard
                     key={station.id}
                     station={station}
@@ -1736,6 +1790,16 @@ export function App() {
                     onNavigate={(s) => handleNavigate(s)}
                   />
                 ))}
+
+                {filteredStations.length > visibleStationLimit && (
+                  <button
+                    type="button"
+                    onClick={() => setVisibleStationLimit((n) => n + 30)}
+                    className="w-full py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 border border-emerald-500/40 text-emerald-300 font-extrabold text-xs active:scale-[0.99] transition"
+                  >
+                    แสดงสถานีชาร์จเพิ่มอีก 30 แห่ง (แสดงอยู่ {visibleStationLimit} จาก {filteredStations.length} แห่ง)
+                  </button>
+                )}
 
                 {filteredStations.length === 0 && (
                   <div className="text-center py-12 rounded-3xl bg-slate-900/50 border border-slate-800 p-6 space-y-3">

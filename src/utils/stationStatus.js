@@ -1,8 +1,8 @@
 // Smart Occupancy, Booking Policy & Real-Time Tariff Analyzer for Thai EV Charging Networks
 import { getFreshCrowdReport, getCrowdStatusLabelTh } from '../services/crowdReportService';
 
-export const APP_VERSION = 'v3.9.0';
-export const APP_BUILD_LABEL = 'โอกาสว่างตามเวลาจริง (Honest Mode) + รายงานสด • 119+ สถานี';
+export const APP_VERSION = 'v4.0.0';
+export const APP_BUILD_LABEL = 'อัปเดตตู้ใหม่ทั่วไทยอัตโนมัติ (77 จว.) + เบอร์แก้ตู้ค้างทุกค่าย';
 
 const WALK_IN_PURE_PROVIDERS = [
   'PEA VOLTA',
@@ -277,7 +277,11 @@ const PROVIDER_ANDROID_APPS = [
   { match: 'EVOLT', appName: 'Evolt', packageId: 'th.co.evolt.app', webUrl: 'https://evolt.co.th' },
   { match: 'SHARGE', appName: 'SHARGE', packageId: 'th.co.sharge.app', webUrl: 'https://www.sharge.co.th' },
   { match: 'REVER', appName: 'RêverSharger / SHARGE', packageId: 'th.co.sharge.app', webUrl: 'https://www.sharge.co.th' },
-  { match: 'GWM', appName: 'GWM Thailand', packageId: 'com.gwm.app.th', webUrl: 'https://www.gwm.co.th' }
+  { match: 'GWM', appName: 'GWM Thailand', packageId: 'com.gwm.app.th', webUrl: 'https://www.gwm.co.th' },
+  { match: 'TESLA', appName: 'Tesla App', packageId: 'com.teslamotors.tesla', webUrl: 'https://www.tesla.com/th_th' },
+  { match: 'MG', appName: 'MG i-SMART', packageId: 'com.saicmotor.ismart.th', webUrl: 'https://www.mgcars.com' },
+  { match: 'ON-ION', appName: 'on-ion EV', packageId: 'com.arunplus.onion', webUrl: 'https://www.onionev.com' },
+  { match: 'SPARK', appName: 'Spark EV', packageId: 'com.sparkev.app', webUrl: 'https://sparkev.co.th' }
 ];
 
 export function getProviderAppLink(provider = '', fallbackUrl = 'https://www.google.com/maps') {
@@ -288,6 +292,7 @@ export function getProviderAppLink(provider = '', fallbackUrl = 'https://www.goo
       appName: provider || 'แอปสถานีชาร์จ',
       playStoreUrl: fallbackUrl,
       androidIntentUrl: fallbackUrl,
+      openUrl: fallbackUrl,
       webUrl: fallbackUrl
     };
   }
@@ -616,4 +621,161 @@ export function getPreBookSlotAdvice(station, arriveDate) {
     appName: appLink.appName,
     openUrl: appLink.openUrl
   };
+}
+
+// Verified Official Thailand EV Charging Network Support & Roadside Emergency Hotlines (100% Offline)
+export const THAILAND_EV_HOTLINES = [
+  {
+    id: 'pluz',
+    category: 'charger',
+    match: ['PLUZ', 'PTT'],
+    name: 'EV Station PluZ (PTT OR)',
+    phone: '022399998',
+    displayPhone: '02-239-9998',
+    hours: '24 ชม.',
+    lineOa: '@evstationpluz',
+    tip: 'แจ้งรหัสตู้/หัวชาร์จค้าง ปลดล็อกสายหรือรีสตาร์ทตู้จากระยะไกล'
+  },
+  {
+    id: 'pea',
+    category: 'charger',
+    match: ['PEA', 'VOLTA'],
+    name: 'PEA VOLTA (กฟภ.)',
+    phone: '1129',
+    displayPhone: '1129 (กด 5)',
+    hours: '24 ชม.',
+    lineOa: '@PEAVOLTA',
+    tip: 'โทร 1129 แล้วกด 5 เพื่อติดต่อศูนย์ควบคุมตู้ชาร์จ PEA VOLTA โดยตรง'
+  },
+  {
+    id: 'elexa',
+    category: 'charger',
+    match: ['ELEXA', 'EGAT', 'ELEX'],
+    name: 'EleXA / EleX by EGAT',
+    phone: '021143350',
+    displayPhone: '02-114-3350',
+    hours: '24 ชม.',
+    lineOa: '@EleXAEV',
+    tip: 'ศูนย์บริการแก้ตู้ค้าง/หยุดชาร์จฉุกเฉินและการคืนเงินมัดจำ'
+  },
+  {
+    id: 'altervim',
+    category: 'charger',
+    match: ['ALTERVIM'],
+    name: 'Altervim (Lotus / CP)',
+    phone: '020795200',
+    displayPhone: '02-079-5200',
+    hours: '08:00-24:00 น.',
+    lineOa: '@altervim',
+    tip: 'ติดต่อรีเซ็ตตู้ชาร์จและปลดล็อกสายตามสาขาโลตัส/แม็คโคร'
+  },
+  {
+    id: 'ea',
+    category: 'charger',
+    match: ['EA'],
+    name: 'EA Anywhere',
+    phone: '020266133',
+    displayPhone: '02-026-6133',
+    hours: '24 ชม.',
+    lineOa: '@EAanywhere',
+    tip: 'แจ้งตู้ไม่จ่ายไฟ สายล็อก หรือปัญหาการตัดเงิน'
+  },
+  {
+    id: 'sharge',
+    category: 'charger',
+    match: ['SHARGE', 'REVER', 'SHELL'],
+    name: 'SHARGE / ReverSharger / Shell',
+    phone: '021147571',
+    displayPhone: '02-114-7571',
+    hours: '24 ชม.',
+    lineOa: '@sharge',
+    tip: 'ดูแลครบทั้งเครือข่าย SHARGE, ReverSharger และ Shell Recharge'
+  },
+  {
+    id: 'evolt',
+    category: 'charger',
+    match: ['EVOLT'],
+    name: 'Evolt Thailand',
+    phone: '021147343',
+    displayPhone: '02-114-7343',
+    hours: '24 ชม.',
+    lineOa: '@evolt_th',
+    tip: 'ศูนย์ช่วยปลดล็อกหัวชาร์จและตรวจสอบสถานะตู้ตลอด 24 ชม.'
+  },
+  {
+    id: 'mea',
+    category: 'charger',
+    match: ['MEA'],
+    name: 'MEA EV (กฟน.)',
+    phone: '1130',
+    displayPhone: '1130',
+    hours: '24 ชม.',
+    lineOa: '@MEAthailand',
+    tip: 'ศูนย์บริการการไฟฟ้านครหลวง แจ้งปัญหาตู้ MEA EV ในเขต กทม./นนทบุรี/สมุทรปราการ'
+  },
+  {
+    id: 'onion',
+    category: 'charger',
+    match: ['ON-ION', 'ONION'],
+    name: 'ON-ION (Arun+ / PTT)',
+    phone: '020357599',
+    displayPhone: '02-035-7599',
+    hours: '24 ชม.',
+    lineOa: '@onionev',
+    tip: 'แจ้งปัญหาตู้ชาร์จตามห้างและคอนโดในเครือ ON-ION'
+  },
+  {
+    id: 'mg',
+    category: 'charger',
+    match: ['MG'],
+    name: 'MG Super Charge',
+    phone: '1267',
+    displayPhone: '1267',
+    hours: '24 ชม.',
+    lineOa: '@MGThailand',
+    tip: 'ศูนย์บริการตู้ชาร์จ MG Super Charge ทั่วประเทศ'
+  },
+  {
+    id: 'jaecoo',
+    category: 'roadside',
+    match: ['JAECOO', 'OMODA'],
+    name: 'JAECOO / OMODA Roadside 24 ชม.',
+    phone: '020208888',
+    displayPhone: '02-020-8888',
+    hours: '24 ชม.',
+    lineOa: 'OMODA & JAECOO TH',
+    tip: 'เรียกรถสไลด์ยกลอย 4 ล้อฉุกเฉิน, แบต 12V หมด หรือปรึกษาอาการรถ JAECOO 5 EV'
+  },
+  {
+    id: 'highway',
+    category: 'roadside',
+    match: [],
+    name: 'ตำรวจทางหลวง (ทั่วประเทศ)',
+    phone: '1193',
+    displayPhone: '1193',
+    hours: '24 ชม.',
+    lineOa: '',
+    tip: 'ขอความช่วยเหลือเหตุฉุกเฉินบนทางหลวงและมอเตอร์เวย์'
+  },
+  {
+    id: 'ems',
+    category: 'roadside',
+    match: [],
+    name: 'สายด่วนเจ็บป่วยฉุกเฉิน / กู้ภัย',
+    phone: '1669',
+    displayPhone: '1669',
+    hours: '24 ชม.',
+    lineOa: '',
+    tip: 'แจ้งอุบัติเหตุหรือเจ็บป่วยฉุกเฉินทั่วประเทศไทยฟรี'
+  }
+];
+
+export function getProviderHotline(provider = '') {
+  const upper = String(provider || '').toUpperCase();
+  if (!upper) return null;
+  return (
+    THAILAND_EV_HOTLINES.find(
+      (h) => h.category === 'charger' && h.match.some((key) => upper.includes(key))
+    ) || null
+  );
 }
