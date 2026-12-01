@@ -35,7 +35,14 @@ import { StationDetailModal } from './components/StationDetailModal';
 import { VoiceModal } from './components/VoiceModal';
 import { DriveSimulatorBar } from './components/DriveSimulatorBar';
 import { BottomNav } from './components/BottomNav';
-import { getStationAccessInfo, syncStationPlugs, stationMatchesAmenity } from './utils/stationStatus';
+import {
+  getStationAccessInfo,
+  syncStationPlugs,
+  stationMatchesAmenity,
+  getStationCcs2Status,
+  buildAiCoPilotCcs2Message,
+  isStationAheadOnHeading
+} from './utils/stationStatus';
 import {
   searchLocalThailandPlaces,
   searchOnlineThailandPlaces,
@@ -123,7 +130,7 @@ export function App() {
   const [isFilterDrawerOpen, setIsFilterDrawerOpen] = useState(false);
   const [isBatteryPickerOpen, setIsBatteryPickerOpen] = useState(false);
 
-  // Live GPS Auto-Scout Proximity Voice Alert (real road alerts when approaching free charger <= 2 km)
+  // Live GPS AI Co-Pilot: Proactively announces upcoming free CCS2 fast chargers while driving
   const [autoScoutEnabled, setAutoScoutEnabled] = useState(() => {
     try {
       const saved = localStorage.getItem('ev_plug_scout_auto_scout');
@@ -132,15 +139,95 @@ export function App() {
       return true;
     }
   });
+  const [autoScoutRadiusKm, setAutoScoutRadiusKm] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem('ev_plug_scout_auto_scout_radius') || '5');
+      return [2, 5, 10].includes(saved) ? saved : 5;
+    } catch {
+      return 5;
+    }
+  });
   const autoScoutAlertedRef = useRef(new Set());
+  const toastTimeoutRef = useRef(null);
+
+  const showCoPilotAlertToast = ({ station, title, message, isAvailable = true }) => {
+    if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current);
+    setDriveAlertToast({ title, message, station, isAvailable });
+    toastTimeoutRef.current = setTimeout(() => {
+      setDriveAlertToast(null);
+    }, 12000);
+  };
+
+  const handleChangeAutoScoutRadius = (km) => {
+    setAutoScoutRadiusKm(km);
+    autoScoutAlertedRef.current.clear();
+    try {
+      localStorage.setItem('ev_plug_scout_auto_scout_radius', String(km));
+    } catch {}
+    soundEffects.playListening();
+    if (voiceEnabled) {
+      speechService.speak(`ตั้งระยะ AI แจ้งเตือนตู้ชาร์จ CCS2 ล่วงหน้าเป็น ${km} กิโลเมตรแล้วครับพี่นิค`);
+    }
+  };
 
   const handleToggleAutoScout = () => {
-    setAutoScoutEnabled((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem('ev_plug_scout_auto_scout', String(next));
-      } catch {}
-      return next;
+    const next = !autoScoutEnabled;
+    setAutoScoutEnabled(next);
+    try {
+      localStorage.setItem('ev_plug_scout_auto_scout', String(next));
+    } catch {}
+    if (next) {
+      autoScoutAlertedRef.current.clear();
+      soundEffects.playListening();
+      // Unlock Android WebView TTS & keep screen awake while driving
+      if (voiceEnabled) {
+        speechService.speak(
+          `เปิดระบบ AI คอยแจ้งเตือนแล้วครับพี่นิค ข้างหน้ามีที่ชาร์จ CCS2 ว่างในระยะ ${autoScoutRadiusKm} กิโลเมตรเมื่อไหร่ ผมจะคอยบอกให้ทันทีครับ`
+        );
+      }
+      wakeLockService.requestWakeLock().then((ok) => {
+        if (ok) setIsWakeLocked(true);
+      });
+    } else if (voiceEnabled) {
+      speechService.speak('ปิดระบบ AI คอยแจ้งเตือนชั่วคราวแล้วครับ');
+    }
+  };
+
+  // Manual 1-Tap AI Co-Pilot Check ("ข้างหน้ามีที่ชาร์จ CCS2 นะ และว่างอยู่")
+  const handleAnnounceAheadCcs2Now = (preferredStation = null) => {
+    let target = preferredStation;
+    if (!target) {
+      const ccs2FreeList = stations.filter((s) => getStationCcs2Status(s).isCcs2Available);
+      const headingDeg =
+        userLocation?.headingDeg != null && !Number.isNaN(userLocation.headingDeg)
+          ? userLocation.headingDeg
+          : null;
+      const aheadList =
+        headingDeg != null && userLocation?.lat && userLocation?.lng
+          ? ccs2FreeList.filter((s) =>
+              isStationAheadOnHeading(
+                userLocation.lat,
+                userLocation.lng,
+                headingDeg,
+                s.coordinates?.lat,
+                s.coordinates?.lng,
+                85
+              )
+            )
+          : [];
+      target = aheadList[0] || ccs2FreeList[0] || stations[0];
+    }
+    if (!target) return;
+
+    const info = buildAiCoPilotCcs2Message(target);
+    if (!info) return;
+    soundEffects.playAlert();
+    speechService.speak(info.speechText);
+    showCoPilotAlertToast({
+      station: target,
+      title: info.shortTitle,
+      message: info.shortSub,
+      isAvailable: info.isAvailable
     });
   };
 
@@ -587,14 +674,14 @@ export function App() {
     openExternalUrl(url);
   };
 
-  const handleStationAlert = ({ station, message }) => {
+  const handleStationAlert = ({ station, title, message, isAvailable = true }) => {
     soundEffects.playAlert();
-    setDriveAlertToast({
-      title: station.name,
+    showCoPilotAlertToast({
+      station,
+      title: title || station.name,
       message,
-      station
+      isAvailable
     });
-    setTimeout(() => setDriveAlertToast(null), 6000);
   };
 
   const handleReportStatus = (stationId, reportType) => {
@@ -648,39 +735,69 @@ export function App() {
       return (a.distanceKm ?? 9999) - (b.distanceKm ?? 9999);
     });
 
-  // Live GPS Auto-Scout Effect: Automatically alerts when driving near a free station on real roads
+  // Live GPS AI Co-Pilot Effect: Automatically announces upcoming free CCS2 chargers ahead on real roads
   useEffect(() => {
     if (!autoScoutEnabled || isSimulating || !userLocation || userLocation.isManual) return;
-    const alertRadiusKm = batteryPct <= 25 ? 5.0 : 2.0;
-    const nearbyFree = stations.find(
+    const effectiveRadiusKm = batteryPct <= 25 ? Math.max(5, autoScoutRadiusKm) : autoScoutRadiusKm;
+
+    // Reset already-alerted stations once the car moves well past them (supports round trips)
+    for (const st of stations) {
+      if (st.distanceKm != null && st.distanceKm > effectiveRadiusKm + 2.5 && autoScoutAlertedRef.current.has(st.id)) {
+        autoScoutAlertedRef.current.delete(st.id);
+      }
+    }
+
+    const headingDeg =
+      userLocation.headingDeg != null && !Number.isNaN(userLocation.headingDeg)
+        ? userLocation.headingDeg
+        : null;
+
+    const candidatesInRange = stations.filter(
       (s) =>
-        s.availablePlugs > 0 &&
+        getStationCcs2Status(s).isCcs2Available &&
         s.distanceKm != null &&
-        s.distanceKm <= alertRadiusKm &&
+        s.distanceKm <= effectiveRadiusKm &&
         !autoScoutAlertedRef.current.has(s.id)
     );
-    if (!nearbyFree) return;
+    if (candidatesInRange.length === 0) return;
 
-    autoScoutAlertedRef.current.add(nearbyFree.id);
-    const access = getStationAccessInfo(nearbyFree);
-    const msg = `Auto-Scout: ข้างหน้าอีก ${nearbyFree.distanceKm} กม. สถานี ${nearbyFree.name} (${access.occupancyBadgeText} • ${
-      access.isPureWalkIn ? 'ไม่ต้องจอง เข้าได้เลย' : 'เข้าได้เลย'
-    })`;
+    // Prefer stations ahead of vehicle heading when moving on highway
+    const aheadInRange =
+      headingDeg != null
+        ? candidatesInRange.filter((s) =>
+            isStationAheadOnHeading(
+              userLocation.lat,
+              userLocation.lng,
+              headingDeg,
+              s.coordinates?.lat,
+              s.coordinates?.lng,
+              85
+            )
+          )
+        : candidatesInRange;
+
+    const nearbyCcs2 = aheadInRange[0] || candidatesInRange[0];
+    if (!nearbyCcs2) return;
+
+    autoScoutAlertedRef.current.add(nearbyCcs2.id);
+    const info = buildAiCoPilotCcs2Message(nearbyCcs2);
+    if (!info) return;
 
     const timer = setTimeout(() => {
       soundEffects.playAlert();
       if (voiceEnabled) {
-        speechService.speak(
-          `แจ้งเตือนอัตโนมัติครับพี่นิค ข้างหน้าอีก ${nearbyFree.distanceKm} กิโลเมตร มีตู้ชาร์จว่างที่ ${nearbyFree.name} ${access.occupancyBadgeText} ${
-            access.isPureWalkIn ? 'ไม่ต้องจอง ขับเข้าได้เลยครับ' : 'สามารถเลี้ยวเข้าชาร์จได้เลยครับ'
-          }`
-        );
+        speechService.speak(info.speechText);
       }
-      setDriveAlertToast({ title: nearbyFree.name, message: msg, station: nearbyFree });
+      showCoPilotAlertToast({
+        station: nearbyCcs2,
+        title: info.shortTitle,
+        message: info.shortSub,
+        isAvailable: info.isAvailable
+      });
     }, 0);
 
     return () => clearTimeout(timer);
-  }, [autoScoutEnabled, isSimulating, userLocation, stations, batteryPct, voiceEnabled]);
+  }, [autoScoutEnabled, autoScoutRadiusKm, isSimulating, userLocation, stations, batteryPct, voiceEnabled]);
 
   return (
     <div className="min-h-screen bg-[#0b0f17] text-slate-100 flex flex-col font-sans">
@@ -698,8 +815,73 @@ export function App() {
         themeMode={themeMode}
         onCycleThemeMode={handleCycleThemeMode}
         autoScoutEnabled={autoScoutEnabled}
+        autoScoutRadiusKm={autoScoutRadiusKm}
         onToggleAutoScout={handleToggleAutoScout}
       />
+
+      {/* Global Floating AI Co-Pilot Alert Banner (Visible above ALL tabs & full-screen Driving HUD) */}
+      {driveAlertToast && (
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[60] w-[calc(100%-1.5rem)] max-w-xl animate-fade-in">
+          <div
+            className={`p-3.5 rounded-3xl border-2 shadow-[0_12px_35px_rgba(0,0,0,0.65)] backdrop-blur-xl space-y-2.5 ${
+              driveAlertToast.isAvailable === false
+                ? 'bg-amber-950/95 border-amber-400/75 text-amber-50'
+                : 'bg-emerald-950/95 border-emerald-400/80 text-white'
+            }`}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <div className="p-2 rounded-2xl bg-emerald-500/25 text-emerald-300 flex-shrink-0 mt-0.5">
+                  <Volume2 size={18} className="animate-pulse" />
+                </div>
+                <div className="min-w-0">
+                  <span className="text-[10px] text-emerald-300 font-extrabold uppercase tracking-wider block">
+                    AI CO-PILOT • แจ้งเตือนตู้ชาร์จ CCS2 ข้างหน้า
+                  </span>
+                  <p className="text-xs sm:text-sm font-extrabold text-white leading-snug mt-0.5">
+                    {driveAlertToast.title}
+                  </p>
+                  <p className="text-[11px] text-slate-200 truncate mt-0.5">{driveAlertToast.message}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDriveAlertToast(null)}
+                className="p-1.5 rounded-xl bg-slate-900/80 text-slate-300 hover:text-white flex-shrink-0"
+                title="ปิดแจ้งเตือน"
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            {driveAlertToast.station && (
+              <div className="grid grid-cols-5 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedStation(driveAlertToast.station);
+                    setDriveAlertToast(null);
+                  }}
+                  className="col-span-2 py-2 px-2.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-slate-100 font-bold text-xs active:scale-95 transition"
+                >
+                  ดูหัวชาร์จ
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleNavigate(driveAlertToast.station);
+                    setDriveAlertToast(null);
+                  }}
+                  className="col-span-3 py-2 px-3 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold text-xs flex items-center justify-center gap-1.5 shadow active:scale-95 transition"
+                >
+                  <Navigation size={14} className="stroke-[2.5]" />
+                  <span>นำทางไปตู้นี้ทันที</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Main Content Area */}
       <main className="flex-1 max-w-xl w-full mx-auto px-4 py-4 pb-28">
@@ -756,29 +938,6 @@ export function App() {
           voiceEnabled={voiceEnabled}
           onStationAlert={handleStationAlert}
         />
-
-        {/* Live Notification Toast when driving alerts trigger */}
-        {driveAlertToast && (
-          <div
-            onClick={() => setSelectedStation(driveAlertToast.station)}
-            className="mb-4 p-3.5 rounded-2xl bg-emerald-950/90 border border-emerald-500/60 shadow-[0_0_25px_rgba(16,185,129,0.3)] cursor-pointer animate-fade-in flex items-center justify-between gap-3 text-slate-100"
-          >
-            <div className="flex items-center gap-2.5">
-              <div className="p-2 rounded-xl bg-emerald-500/20 text-emerald-300">
-                <Volume2 size={18} className="animate-pulse" />
-              </div>
-              <div>
-                <span className="text-[10px] text-emerald-400 font-bold uppercase tracking-wider block">
-                  ระบบเสียงเตือนอัตโนมัติ
-                </span>
-                <p className="text-xs font-semibold text-white">{driveAlertToast.message}</p>
-              </div>
-            </div>
-            <button className="px-2.5 py-1 rounded-lg bg-emerald-500 text-slate-950 text-xs font-bold flex-shrink-0">
-              ดู
-            </button>
-          </div>
-        )}
 
         {/* Tab 1: Ultra-Clean & Simple EV Cockpit Home Screen */}
         {activeTab === 'route' && (
@@ -1046,6 +1205,82 @@ export function App() {
                 </div>
               );
             })()}
+
+            {/* 2.5 COMPACT AI CO-PILOT CCS2 AUTO-ALERT BAR */}
+            <div
+              className={`p-3 rounded-2xl border transition space-y-2 text-xs ${
+                autoScoutEnabled
+                  ? 'bg-emerald-950/35 border-emerald-500/40'
+                  : 'bg-slate-900/80 border-slate-800'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div
+                    className={`w-7 h-7 rounded-xl flex items-center justify-center flex-shrink-0 ${
+                      autoScoutEnabled
+                        ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
+                        : 'bg-slate-800 text-slate-400'
+                    }`}
+                  >
+                    <Volume2 size={14} className={autoScoutEnabled ? 'animate-pulse' : ''} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="font-extrabold text-white text-xs truncate">
+                      AI คอยแจ้งตู้ชาร์จ CCS2 ว่างข้างหน้า
+                    </div>
+                    <div className="text-[10px] text-emerald-300 truncate">
+                      {autoScoutEnabled
+                        ? `ทำงานอัตโนมัติบนถนนจริง • เตือนล่วงหน้า ${autoScoutRadiusKm} กม.`
+                        : 'ปิดอยู่ (แตะเปิดเพื่อให้ AI คอยพูดเตือนขณะขับ)'}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 flex-shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleAnnounceAheadCcs2Now()}
+                    className="px-2.5 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 text-[11px] font-extrabold active:scale-95 transition whitespace-nowrap"
+                  >
+                    แจ้งข้างหน้า
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleToggleAutoScout}
+                    className={`px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border active:scale-95 transition whitespace-nowrap ${
+                      autoScoutEnabled
+                        ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                        : 'bg-slate-800 text-slate-300 border-slate-700'
+                    }`}
+                  >
+                    {autoScoutEnabled ? 'เปิดอยู่' : 'ปิดอยู่'}
+                  </button>
+                </div>
+              </div>
+
+              {autoScoutEnabled && (
+                <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-emerald-500/20 text-[10px]">
+                  <span className="text-slate-300 font-semibold truncate">ระยะเตือนล่วงหน้า (เฉพาะหัว CCS2 ว่าง):</span>
+                  <div className="flex items-center gap-1 flex-shrink-0">
+                    {[2, 5, 10].map((km) => (
+                      <button
+                        key={km}
+                        type="button"
+                        onClick={() => handleChangeAutoScoutRadius(km)}
+                        className={`px-2 py-0.5 rounded-lg font-extrabold border transition ${
+                          autoScoutRadiusKm === km
+                            ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                            : 'bg-slate-900 text-slate-300 border-slate-700'
+                        }`}
+                      >
+                        {km} กม.
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
 
             {/* 3. CLEAN 1-LINE SEARCH + VOICE MIC + COLLAPSIBLE FILTER DRAWER */}
             {(() => {
@@ -1496,6 +1731,11 @@ export function App() {
             onNavigate={handleNavigate}
             onOpenVoice={() => setIsVoiceModalOpen(true)}
             onSelectStation={(s) => setSelectedStation(s)}
+            autoScoutEnabled={autoScoutEnabled}
+            autoScoutRadiusKm={autoScoutRadiusKm}
+            onToggleAutoScout={handleToggleAutoScout}
+            onChangeAutoScoutRadius={handleChangeAutoScoutRadius}
+            onAnnounceAheadNow={handleAnnounceAheadCcs2Now}
           />
         </Suspense>
       )}

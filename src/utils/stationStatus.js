@@ -1,7 +1,7 @@
 // Smart Occupancy, Booking Policy & Real-Time Tariff Analyzer for Thai EV Charging Networks
 
-export const APP_VERSION = 'v3.1.1';
-export const APP_BUILD_LABEL = 'แผนที่ถนนจริงฟรี 100% (No API Key) • 119+ สถานี';
+export const APP_VERSION = 'v3.2.0';
+export const APP_BUILD_LABEL = 'AI Co-Pilot แจ้งเตือนตู้ CCS2 ว่างข้างหน้า • 119+ สถานี';
 
 const WALK_IN_PURE_PROVIDERS = [
   'PEA VOLTA',
@@ -320,4 +320,71 @@ export function stationMatchesAmenity(station, amenityFilter) {
     return /ห้าง|central|เซ็นทรัล|lotus|โลตัส|big c|บิ๊กซี|makro|แม็คโคร|robinson|โรบินสัน|mall|มอลล์|terminal|อาคารจอด|หลังคา|siam|iconsiam|bluport|maya|bitec|the circle|ในร่ม/.test(text);
   }
   return true;
+}
+
+// Inspect exact DC CCS2 Fast Charger availability (tailored for JAECOO 5 EV)
+export function getStationCcs2Status(station) {
+  if (!station) {
+    return { hasCcs2: false, totalCcs2: 0, freeCcs2: 0, isCcs2Available: false };
+  }
+  const plugs = Array.isArray(station.plugs) ? station.plugs : [];
+  const ccs2Plugs = plugs.filter((p) => {
+    const t = String(p?.type || '').toUpperCase();
+    return t.includes('CCS2') || t.includes('CCS');
+  });
+
+  if (ccs2Plugs.length > 0) {
+    const freeCcs2 = ccs2Plugs.filter((p) => p.status === 'available').length;
+    return {
+      hasCcs2: true,
+      totalCcs2: ccs2Plugs.length,
+      freeCcs2,
+      isCcs2Available: freeCcs2 > 0
+    };
+  }
+
+  const isDc = (station.powerKw || 0) >= 30 || String(station.power || '').toUpperCase().includes('DC');
+  const free = isDc ? Math.max(0, Number(station.availablePlugs) || 0) : 0;
+  const total = isDc ? Math.max(free, Number(station.totalPlugs) || 0) : 0;
+  return {
+    hasCcs2: isDc,
+    totalCcs2: total,
+    freeCcs2: free,
+    isCcs2Available: isDc && free > 0
+  };
+}
+
+// Build Natural Thai AI Co-Pilot Voice Script ("ข้างหน้ามีที่ชาร์จ CCS2 นะ และว่างอยู่")
+export function buildAiCoPilotCcs2Message(station, customDistKm = null) {
+  if (!station) return null;
+  const ccs2 = getStationCcs2Status(station);
+  const access = getStationAccessInfo(station);
+  const distVal = customDistKm != null ? customDistKm : station.distanceKm;
+  const distText = distVal != null ? `อีก ${distVal} กิโลเมตร ` : '';
+  const kwText = station.powerKw ? `กำลังไฟ ${station.powerKw} กิโลวัตต์ ` : '';
+
+  if (ccs2.isCcs2Available) {
+    const bookingText = access?.isPureWalkIn
+      ? 'ไม่ต้องจอง ขับเลี้ยวเข้าเสียบชาร์จได้เลยครับ'
+      : 'สามารถแวะเสียบชาร์จได้เลยครับ';
+    return {
+      isAvailable: true,
+      ccs2,
+      access,
+      speechText: `พี่นิคครับ ข้างหน้า${distText}มีที่ชาร์จ CCS2 นะครับ ที่ ${station.name} ${kwText}ตอนนี้ว่างอยู่ ${ccs2.freeCcs2} หัว ${bookingText}`,
+      shortTitle: `ข้างหน้า${distText}มีที่ชาร์จ CCS2 ว่างอยู่ (${ccs2.freeCcs2}/${ccs2.totalCcs2} หัว)`,
+      shortSub: `${station.name} • ${station.powerKw || 120} kW • ${
+        access?.isPureWalkIn ? 'ไม่ต้องจอง' : 'เข้าได้เลย'
+      } • ${access.currentRateBaht.toFixed(2)} บ.`
+    };
+  }
+
+  return {
+    isAvailable: false,
+    ccs2,
+    access,
+    speechText: `แจ้งเตือนครับพี่นิค ข้างหน้า${distText}สถานี ${station.name} หัวชาร์จ CCS2 เต็มทุกช่องครับ แนะนำขับเลยไปตู้ถัดไปครับ`,
+    shortTitle: `ข้างหน้า${distText}หัวชาร์จ CCS2 เต็มทุกช่อง`,
+    shortSub: `${station.name} • แนะนำขับเลยไปสถานีถัดไป`
+  };
 }

@@ -13,13 +13,15 @@ import {
   Sun,
   Moon,
   Compass,
-  Gauge
+  Gauge,
+  Volume2
 } from 'lucide-react';
 import {
   getStationAccessInfo,
   getOffPeakCountdownInfo,
   getCompassDirectionTh,
-  isStationAheadOnHeading
+  isStationAheadOnHeading,
+  getStationCcs2Status
 } from '../utils/stationStatus';
 
 const MANUAL_HEADING_OPTIONS = [
@@ -40,7 +42,12 @@ export function DrivingHudModal({
   userLocation,
   onNavigate,
   onOpenVoice,
-  onSelectStation
+  onSelectStation,
+  autoScoutEnabled = true,
+  autoScoutRadiusKm = 5,
+  onToggleAutoScout,
+  onChangeAutoScoutRadius,
+  onAnnounceAheadNow
 }) {
   const [countdown, setCountdown] = useState(() => getOffPeakCountdownInfo(new Date()));
   const [selectedIdx, setSelectedIdx] = useState(0);
@@ -67,8 +74,8 @@ export function DrivingHudModal({
   }, [headingOverride, userLocation?.headingDeg]);
 
   const candidates = useMemo(() => {
-    const avail = stations.filter((s) => s.availablePlugs > 0);
-    const pool = avail.length > 0 ? avail : stations;
+    const ccs2Avail = stations.filter((s) => getStationCcs2Status(s).isCcs2Available);
+    const pool = ccs2Avail.length > 0 ? ccs2Avail : stations;
 
     if (aheadOnly && activeHeadingDeg != null && userLocation?.lat && userLocation?.lng) {
       const aheadList = pool.filter((s) =>
@@ -206,6 +213,58 @@ export function DrivingHudModal({
                 </button>
               ))}
             </div>
+          </div>
+
+          {/* Live AI Co-Pilot CCS2 Voice Announcer Control inside HUD */}
+          <div className="p-2.5 rounded-2xl bg-emerald-950/40 border border-emerald-500/40 space-y-2 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-extrabold text-emerald-300 flex items-center gap-1.5 truncate">
+                <Volume2 size={14} className={autoScoutEnabled ? 'animate-pulse flex-shrink-0' : 'flex-shrink-0'} />
+                <span className="truncate">AI คอยเตือน CCS2 ว่าง ({autoScoutRadiusKm} กม.)</span>
+              </span>
+              <div className="flex items-center gap-1.5 flex-shrink-0">
+                {onAnnounceAheadNow && (
+                  <button
+                    type="button"
+                    onClick={() => onAnnounceAheadNow(targetStation)}
+                    className="px-2.5 py-1 rounded-xl bg-cyan-500 text-slate-950 font-extrabold text-[11px] active:scale-95 transition whitespace-nowrap"
+                  >
+                    พูดแจ้งตอนนี้
+                  </button>
+                )}
+                {onToggleAutoScout && (
+                  <button
+                    type="button"
+                    onClick={onToggleAutoScout}
+                    className={`px-2.5 py-1 rounded-xl font-extrabold text-[11px] border active:scale-95 transition whitespace-nowrap ${
+                      autoScoutEnabled
+                        ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                        : 'bg-slate-900 text-slate-400 border-slate-700'
+                    }`}
+                  >
+                    {autoScoutEnabled ? 'เปิดอยู่' : 'ปิด'}
+                  </button>
+                )}
+              </div>
+            </div>
+            {autoScoutEnabled && onChangeAutoScoutRadius && (
+              <div className="grid grid-cols-3 gap-1 text-[10px]">
+                {[2, 5, 10].map((km) => (
+                  <button
+                    key={km}
+                    type="button"
+                    onClick={() => onChangeAutoScoutRadius(km)}
+                    className={`py-1 rounded-lg font-extrabold border transition ${
+                      autoScoutRadiusKm === km
+                        ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                        : 'bg-slate-950 text-slate-300 border-slate-800'
+                    }`}
+                  >
+                    เตือนล่วงหน้า {km} กม.
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Quick Battery Adjuster */}

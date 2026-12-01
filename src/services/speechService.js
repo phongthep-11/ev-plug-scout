@@ -1,5 +1,10 @@
 // Speech Synthesis (Text-to-Speech) & Speech Recognition Service
-import { getStationAccessInfo, isThailandOffPeakNow } from '../utils/stationStatus';
+import {
+  getStationAccessInfo,
+  isThailandOffPeakNow,
+  getStationCcs2Status,
+  buildAiCoPilotCcs2Message
+} from '../utils/stationStatus';
 
 class SpeechService {
   constructor() {
@@ -42,6 +47,11 @@ class SpeechService {
     }
 
     this.synth.cancel();
+    if (this.synth.paused) {
+      try {
+        this.synth.resume();
+      } catch {}
+    }
 
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = 'th-TH';
@@ -223,25 +233,30 @@ class SpeechService {
       }
     }
 
-    // Case 2: Inquire about next station or front station
-    if (q.includes('ข้างหน้า') || q.includes('ถัดไป') || q.includes('ว่างไหม') || q.includes('ปั๊มหน้า') || !q) {
-      if (nextStation.availablePlugs > 0) {
+    // Case 2: Inquire about next station, front station, or CCS2 charger ahead
+    if (q.includes('ข้างหน้า') || q.includes('ถัดไป') || q.includes('ว่างไหม') || q.includes('ปั๊มหน้า') || q.includes('ccs2') || !q) {
+      const nextCcs2 = getStationCcs2Status(nextStation);
+      if (nextCcs2.isCcs2Available) {
+        const msg = buildAiCoPilotCcs2Message(nextStation);
         return {
-          text: `สถานีถัดไปคือ ${nextStation.name} อีก ${nextStation.distanceKm} กิโลเมตร ตอนนี้${nextAccess.occupancyBadgeText} กำลังไฟ ${nextStation.power} ${nextAccess.bookingShortBadge} สามารถเลี้ยวเข้าชาร์จได้เลยครับ`,
+          text: msg.speechText,
           targetStation: nextStation
         };
       } else {
-        const altStation = stations.find((s) => s.id !== nextStation.id && s.availablePlugs > 0);
+        const altStation = stations.find(
+          (s) => s.id !== nextStation.id && getStationCcs2Status(s).isCcs2Available
+        );
+        const altCcs2 = getStationCcs2Status(altStation);
         const altAccess = getStationAccessInfo(altStation);
         const altText = altStation
-          ? `แนะนำขับเลยไปที่ ${altStation.name} ตอนนี้${altAccess.occupancyBadgeText} และ${altAccess.bookingShortBadge} ครับ`
+          ? `แนะนำขับเลยไปที่ ${altStation.name} มีหัวชาร์จ CCS2 ว่างอยู่ ${altCcs2.freeCcs2} หัว ${altAccess.bookingShortBadge} ครับ`
           : 'ขณะนี้สถานีข้างเคียงมีคิวหนาแน่นเช่นกันครับ';
 
         return {
-          text: `แจ้งเตือนครับ สถานีข้างหน้า ${nextStation.name} อีก ${nextStation.distanceKm} กิโลเมตร มีคนชาร์จเต็มทุกหัวและมีคิวรอ ${
+          text: `แจ้งเตือนครับ สถานีข้างหน้า ${nextStation.name} อีก ${nextStation.distanceKm} กิโลเมตร หัวชาร์จ CCS2 เต็มทุกหัวและมีคิวรอ ${
             nextStation.waitingQueue || 1
           } คันครับ ${altText}`,
-          targetStation: nextStation
+          targetStation: altStation || nextStation
         };
       }
     }

@@ -30,6 +30,7 @@ export function Header({
   themeMode = 'dark',
   onCycleThemeMode,
   autoScoutEnabled = true,
+  autoScoutRadiusKm = 5,
   onToggleAutoScout
 }) {
   const [isUpdatingOta, setIsUpdatingOta] = useState(false);
@@ -215,7 +216,7 @@ export function Header({
             >
               <span className="flex items-center gap-1.5">
                 <Radar size={14} />
-                <span>Auto-Scout เตือนตู้ว่างบนถนนจริง (2 กม.)</span>
+                <span>AI คอยเตือน CCS2 ว่างข้างหน้า ({autoScoutRadiusKm} กม.)</span>
               </span>
               <span className="text-[10px] font-extrabold">{autoScoutEnabled ? 'เปิดอัตโนมัติ' : 'ปิด'}</span>
             </button>

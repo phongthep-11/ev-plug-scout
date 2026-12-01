@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { RotateCcw, Gauge, Bell } from 'lucide-react';
 import { speechService } from '../services/speechService';
-import { getStationAccessInfo } from '../utils/stationStatus';
+import { buildAiCoPilotCcs2Message } from '../utils/stationStatus';
 
 const SIM_ROUTES = [
   { id: 'south', label: 'สายใต้ (บางใหญ่ - พระราม 2 - ชะอำ)', milestones: ['กม. 0 (บางใหญ่)', 'กม. 27 (มหาชัย)', 'กม. 84 (วังมะนาว)', 'กม. 115 (ชะอำ)'] },
@@ -53,21 +53,21 @@ export function DriveSimulatorBar({
 
       if (remainingDistance > 0 && remainingDistance <= 2.5 && lastAlertedStationId !== station.id) {
         setLastAlertedStationId(station.id);
-        const access = getStationAccessInfo(station);
-
-        let alertMessage = '';
-        if (station.availablePlugs > 0) {
-          alertMessage = `ข้างหน้าอีก ${remainingDistance} กิโลเมตร สถานี ${station.name} ตอนนี้${access.occupancyBadgeText} และ${access.bookingShortBadge} เรทค่าไฟ ${access.currentRateBaht} บาท สามารถเลี้ยวเข้าชาร์จได้เลยครับ`;
-        } else {
-          alertMessage = `แจ้งเตือนครับ ข้างหน้าอีก ${remainingDistance} กิโลเมตร สถานี ${station.name} มีคนชาร์จเต็มทุกหัวแล้วครับ`;
-        }
+        const info = buildAiCoPilotCcs2Message(station, remainingDistance);
+        if (!info) return;
 
         if (voiceEnabled) {
-          speechService.speak(alertMessage);
+          speechService.speak(info.speechText);
         }
 
         if (onStationAlert) {
-          onStationAlert({ station, message: alertMessage, remainingDistance });
+          onStationAlert({
+            station,
+            title: info.shortTitle,
+            message: info.shortSub,
+            isAvailable: info.isAvailable,
+            remainingDistance
+          });
         }
       }
     });
