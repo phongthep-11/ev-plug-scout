@@ -676,16 +676,35 @@ export function App() {
 
   const handleNavigate = (station) => {
     if (!station) return;
+    speechService.unlockAudio();
     const placeQuery = station.googleMapsQuery || `${station.name} ${station.province || ''}`.trim();
-    const url = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(placeQuery)}&travelmode=driving`;
+    const lat = Number(station.coordinates?.lat || 0);
+    const lng = Number(station.coordinates?.lng || 0);
 
-    openExternalUrl(url);
+    // If inside Android APK, launch direct Turn-by-Turn Google Maps Navigation (projects straight onto Android Auto car screen!)
+    let launchedNative = false;
+    if (
+      typeof window !== 'undefined' &&
+      window.AndroidNativeTTS &&
+      typeof window.AndroidNativeTTS.launchGoogleNavigation === 'function'
+    ) {
+      try {
+        launchedNative = Boolean(window.AndroidNativeTTS.launchGoogleNavigation(lat, lng, placeQuery));
+      } catch {
+        launchedNative = false;
+      }
+    }
+
+    if (!launchedNative) {
+      const url = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(placeQuery)}&travelmode=driving`;
+      openExternalUrl(url);
+    }
 
     if (voiceEnabled) {
       const access = getStationAccessInfo(station);
       const distInfo = station.distanceKm != null ? ` ระยะทางประมาณ ${station.distanceKm} กิโลเมตร` : '';
       const bookingInfo = access?.isPureWalkIn ? ' ค่ายนี้ไม่ต้องจอง ขับเข้าเสียบชาร์จได้เลยครับ' : ' ช่องว่างเข้าชาร์จได้เลยครับ';
-      speechService.speak(`เริ่มนำทาง Google Maps ไปยัง ${station.name}${distInfo}${bookingInfo}`);
+      speechService.speak(`เริ่มนำทางไปยัง ${station.name}${distInfo}${bookingInfo}`);
     }
   };
 

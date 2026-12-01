@@ -15,7 +15,9 @@ import {
   Compass,
   Gauge,
   Volume2,
-  AlertTriangle
+  AlertTriangle,
+  Radio,
+  Info
 } from 'lucide-react';
 import {
   getStationAccessInfo,
@@ -24,6 +26,9 @@ import {
   isStationAheadOnHeading,
   getStationCcs2Status
 } from '../utils/stationStatus';
+import { speechService } from '../services/speechService';
+import { soundEffects } from '../services/soundEffects';
+import { wakeLockService } from '../services/wakeLockService';
 
 const MANUAL_HEADING_OPTIONS = [
   { id: 'auto', label: 'ออโต้ GPS', deg: null },
@@ -55,14 +60,26 @@ export function DrivingHudModal({
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [aheadOnly, setAheadOnly] = useState(true);
   const [headingOverride, setHeadingOverride] = useState('auto');
+  const [showAaGuide, setShowAaGuide] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
+    wakeLockService.requestWakeLock();
     const timer = setInterval(() => {
       setCountdown(getOffPeakCountdownInfo(new Date()));
     }, 30000);
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+    };
   }, [isOpen]);
+
+  const handleTestCarSpeakerAudio = () => {
+    speechService.unlockAudio();
+    soundEffects.playListening();
+    speechService.speak(
+      'ทดสอบเสียงออกลำโพงรถ JAECOO 5 EV เรียบร้อยครับพี่นิค ระบบ AI เตือนตู้ CCS2 และส่งนำทางขึ้นจอ Android Auto พร้อมใช้งานแล้วครับ'
+    );
+  };
 
   const gpsSpeedKmh = userLocation?.speedKmh != null ? Math.max(0, Math.round(userLocation.speedKmh)) : 0;
   const activeHeadingDeg = useMemo(() => {
@@ -148,9 +165,46 @@ export function DrivingHudModal({
         </div>
       </div>
 
-      {/* Main High-Contrast Driving Dashboard */}
-      <div className="flex-1 max-w-xl w-full mx-auto px-4 py-3.5 flex flex-col justify-between gap-3.5">
-        {/* Live GPS Speedometer + Compass Heading + Battery Telemetry Panel */}
+      {/* Main High-Contrast Dual-Screen Driving Dashboard (Auto-Splits 2 Columns in Landscape / Wide Car Mount) */}
+      <div className="flex-1 max-w-xl landscape:max-w-5xl md:max-w-5xl w-full mx-auto px-4 py-3.5 flex flex-col gap-3.5">
+        {/* Android Auto Dual-Screen Companion Strip */}
+        <div className="p-2.5 rounded-2xl bg-cyan-950/35 border border-cyan-500/40 space-y-2 text-xs">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <span className="font-extrabold text-cyan-300 flex items-center gap-1.5">
+              <Radio size={14} className="animate-pulse flex-shrink-0" />
+              <span>Android Auto Dual-Screen Mode (จอคู่ JAECOO 5 EV)</span>
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleTestCarSpeakerAudio}
+                className="px-2.5 py-1 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-extrabold text-[11px] flex items-center gap-1 active:scale-95 transition"
+              >
+                <Volume2 size={12} />
+                <span>ทดสอบเสียงออกลำโพงรถ</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowAaGuide(!showAaGuide)}
+                className="px-2 py-1 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 font-bold text-[11px] flex items-center gap-1 active:scale-95 transition"
+              >
+                <Info size={12} />
+                <span>{showAaGuide ? 'ซ่อนวิธี' : 'วิธีเชื่อม'}</span>
+              </button>
+            </div>
+          </div>
+
+          {showAaGuide && (
+            <ol className="p-2.5 rounded-xl bg-slate-950/90 border border-slate-800 text-[11px] text-slate-300 space-y-1 list-decimal list-inside leading-relaxed animate-fade-in">
+              <li>เชื่อม S25 Ultra เข้ากับ <b className="text-white">Android Auto</b> ของรถ JAECOO 5 EV ตามปกติ (ไร้สายหรือสาย USB)</li>
+              <li>วางมือถือบนแท่นหน้ารถ (ตั้งหรือนอนได้ จอจะจัดคอลัมน์ให้อัตโนมัติ) และแตะ <b className="text-cyan-300">ทดสอบเสียงออกลำโพงรถ</b></li>
+              <li>เมื่อกดปุ่ม <b className="text-emerald-300">ส่งนำทางขึ้นจอ Android Auto ทันที</b> เส้นทาง Google Maps จะเริ่มนำทางบนจอใหญ่ของรถทันที ส่วนเสียง AI เตือนตู้ CCS2 จะลดเสียงเพลงแล้วพูดออกลำโพงรถให้เองครับ</li>
+            </ol>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 landscape:grid-cols-2 md:grid-cols-2 gap-3.5 items-start">
+        {/* Column 1: Live GPS Speedometer + Compass Heading + Battery Telemetry Panel */}
         <div className="p-4 rounded-3xl bg-gradient-to-br from-[#0f2238] via-[#0b1628] to-[#08101c] border border-emerald-500/45 shadow-2xl space-y-3">
           {/* 3-Column Live Automotive Telemetry Row */}
           <div className="grid grid-cols-3 gap-2 items-center text-center">
@@ -325,7 +379,8 @@ export function DrivingHudModal({
           </div>
         </div>
 
-        {/* Giant Next Available Charger Spotlight Card */}
+        {/* Column 2: Giant Next Available Charger Spotlight + Giant Android Auto Nav CTA */}
+        <div className="space-y-3.5">
         {targetStation && access && (
           <div className="p-4 rounded-3xl bg-[#0e1626] border-2 border-emerald-500/60 shadow-[0_0_35px_rgba(16,185,129,0.18)] space-y-3">
             <div className="flex items-center justify-between gap-2">
@@ -404,10 +459,10 @@ export function DrivingHudModal({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pb-2">
           <button
             onClick={() => targetStation && onNavigate && onNavigate(targetStation)}
-            className="min-h-[60px] py-3.5 px-5 rounded-3xl bg-gradient-to-r from-emerald-500 via-emerald-400 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-slate-950 font-extrabold text-base sm:text-lg shadow-[0_0_30px_rgba(16,185,129,0.4)] flex items-center justify-center gap-2.5 active:scale-95 transition"
+            className="min-h-[60px] py-3.5 px-4 rounded-3xl bg-gradient-to-r from-emerald-500 via-emerald-400 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-slate-950 font-extrabold text-sm sm:text-base shadow-[0_0_30px_rgba(16,185,129,0.4)] flex items-center justify-center gap-2 active:scale-95 transition"
           >
-            <Navigation size={22} className="stroke-[2.6] flex-shrink-0" />
-            <span>นำทางไปตู้นี้ทันที</span>
+            <Navigation size={20} className="stroke-[2.6] flex-shrink-0" />
+            <span>ส่งนำทางขึ้นจอ Android Auto</span>
           </button>
 
           <button
@@ -415,11 +470,13 @@ export function DrivingHudModal({
               onClose();
               if (onOpenVoice) onOpenVoice();
             }}
-            className="min-h-[60px] py-3.5 px-5 rounded-3xl bg-slate-900 hover:bg-slate-800 border-2 border-cyan-500/50 text-cyan-300 font-extrabold text-base sm:text-lg flex items-center justify-center gap-2.5 active:scale-95 transition"
+            className="min-h-[60px] py-3.5 px-4 rounded-3xl bg-slate-900 hover:bg-slate-800 border-2 border-cyan-500/50 text-cyan-300 font-extrabold text-sm sm:text-base flex items-center justify-center gap-2 active:scale-95 transition"
           >
-            <Mic size={22} className="stroke-[2.5] flex-shrink-0" />
+            <Mic size={20} className="stroke-[2.5] flex-shrink-0" />
             <span>ถามผู้ช่วยเสียง AI</span>
           </button>
+        </div>
+        </div>
         </div>
       </div>
     </div>

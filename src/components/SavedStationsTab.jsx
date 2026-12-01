@@ -636,10 +636,10 @@ export function SavedStationsTab({ stations, userLocation, onSelect, onNavigate,
                 <span className="text-slate-400 font-semibold">{APP_BUILD_LABEL}</span>
               </div>
               <ul className="text-slate-300 space-y-0.5 list-disc list-inside text-[11px]">
-                <li>คู่มือแก้ปัญหาเฉพาะหน้า JAECOO 5 EV แบบออฟไลน์ 6 เหตุการณ์สำคัญ พร้อมปุ่ม AI อ่านขั้นตอนให้ฟัง</li>
-                <li>ตารางวางแผนชาร์จทีละขา (Leg-by-Leg Multi-Stop SoC) + ปุ่มสลับตู้สำรอง Plan B 1 คลิก</li>
-                <li>ตัวคำนวณเวลาถึงปลายทางจริง (Live ETA) + ตัวเลือกเวลาออกรถให้ตรงช่วง Off-Peak (4.70 บ./kWh)</li>
-                <li>โหมดฉุกเฉิน SOS แบตใกล้หมด, แผนที่ดาวเทียมจริง Esri ฟรี 100%, แท็กประจำตู้ และคำนวณคุ้มทุน TOU</li>
+                <li>Android Auto Dual-Screen Mode: กดส่งนำทางเริ่ม Turn-by-Turn ขึ้นจอรถ JAECOO 5 EV ทันที</li>
+                <li>Car Audio Ducking: เสียง AI เตือนตู้ CCS2 ลดเสียงเพลงในรถแล้วพูดออกลำโพงรถอย่างนุ่มนวล</li>
+                <li>Driving HUD รองรับจอคู่ทั้งแนวตั้งและแนวนอน (Landscape 2 คอลัมน์) + ปุ่มทดสอบเสียงออกลำโพงรถ</li>
+                <li>คู่มือฉุกเฉิน JAECOO 5 EV ออฟไลน์ 6 หัวข้อ + ตารางชาร์จทีละขา Multi-Stop SoC & ตู้สำรอง Plan B</li>
               </ul>
             </div>
 
