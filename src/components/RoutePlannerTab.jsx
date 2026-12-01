@@ -21,10 +21,12 @@ import {
   CloudRain,
   CloudLightning,
   AlertTriangle,
-  Gauge
+  Gauge,
+  Clock,
+  Moon
 } from 'lucide-react';
 import { NATIONWIDE_STATIONS } from '../data/stations';
-import { getStationAccessInfo, stationMatchesAmenity } from '../utils/stationStatus';
+import { getStationAccessInfo, stationMatchesAmenity, isThailandOffPeakNow } from '../utils/stationStatus';
 import { shareTextOrCopy } from '../utils/shareUtils';
 import {
   THAILAND_PLACES_DB,
@@ -116,9 +118,13 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
   const [waypointPlace, setWaypointPlace] = useState(null);
   const [waypointText, setWaypointText] = useState('');
 
-  // Speed, Round-Trip & Saved Trips
+  // Speed, Round-Trip, Departure ETA Clock & Saved Trips
   const [cruiseSpeedKmh, setCruiseSpeedKmh] = useState(110); // 90 | 110 | 120
   const [isRoundTrip, setIsRoundTrip] = useState(false);
+  const [departureMode, setDepartureMode] = useState('now'); // 'now' | 'early0530' | 'night2030' | 'custom'
+  const [customDepartTime, setCustomDepartTime] = useState('06:00');
+  const [travelDayType, setTravelDayType] = useState('today'); // 'today' | 'weekend'
+  const [nowClockMs, setNowClockMs] = useState(() => Date.now());
   const [savedTrips, setSavedTrips] = useState(() => {
     try {
       const saved = localStorage.getItem('ev_plug_scout_saved_trips');
@@ -127,6 +133,11 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
       return DEFAULT_SAVED_TRIPS;
     }
   });
+
+  useEffect(() => {
+    const id = setInterval(() => setNowClockMs(Date.now()), 30000);
+    return () => clearInterval(id);
+  }, []);
 
   // Live Autocomplete, OSRM Routing & Destination Weather
   const [activeField, setActiveField] = useState(null); // 'origin' | 'waypoint' | 'dest' | null
@@ -453,9 +464,11 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
       destLoc,
       oneWayDistanceKm,
       drivingDistanceKm,
+      oneWayMinutes,
       driveTimeText,
       highwayName,
       effectiveKmPerKwh,
+      batteryCapacityKwh,
       batteryUsedKwh,
       batteryUsedPct,
       directArrivalPct,
@@ -469,6 +482,73 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
       allCorridorStops
     };
   }, [resolvedOrigin, resolvedDest, realRoadRoute, carData, batteryPct, isRoundTrip, hasWaypoint, waypointPlace, cruiseSpeedKmh, destWeather]);
+
+  // Live Trip ETA Clock (incl. Charging Stop Duration) & Off-Peak Departure Optimizer
+  const etaPlan = useMemo(() => {
+    const baseNow = new Date(nowClockMs);
+    const departDate = new Date(baseNow);
+
+    if (departureMode === 'early0530') {
+      departDate.setHours(5, 30, 0, 0);
+    } else if (departureMode === 'night2030') {
+      departDate.setHours(20, 30, 0, 0);
+    } else if (departureMode === 'custom') {
+      const [hh, mm] = String(customDepartTime || '06:00').split(':').map((n) => Number(n) || 0);
+      departDate.setHours(hh, mm, 0, 0);
+    }
+
+    const fmtClock = (d) =>
+      `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')} น.`;
+
+    const oneWayMins = routeCalculation.oneWayMinutes || 60;
+    const oneWayKm = Math.max(1, routeCalculation.oneWayDistanceKm || 100);
+    const stop = routeCalculation.primaryStop;
+    const stopRatio = stop ? Math.min(0.92, Math.max(0.18, (stop.distFromOrigin || oneWayKm * 0.55) / oneWayKm)) : 0.55;
+    const driveToStopMins = Math.max(5, Math.round(oneWayMins * stopRatio));
+
+    const needsChargeStop = routeCalculation.directArrivalPct < 20 || oneWayKm > 240;
+    const pctToChargeAtStop = Math.max(
+      needsChargeStop ? 30 : 20,
+      Math.min(65, 80 - Math.max(10, routeCalculation.arrivalBatteryAtPrimary))
+    );
+    const kwhAtStop = Math.round(((pctToChargeAtStop / 100) * (routeCalculation.batteryCapacityKwh || 67.0)) * 10) / 10;
+    const chargerEffKw = Math.min(130, stop?.powerKw || 120) * 0.78;
+    const stopChargeMins = Math.max(15, Math.round((kwhAtStop / chargerEffKw) * 60));
+
+    const stopArriveDate = new Date(departDate.getTime() + driveToStopMins * 60000);
+    const stopDepartDate = new Date(stopArriveDate.getTime() + stopChargeMins * 60000);
+    const totalElapsedMins = oneWayMins + (needsChargeStop ? stopChargeMins : 0);
+    const destArriveDate = new Date(departDate.getTime() + totalElapsedMins * 60000);
+    const destArriveWithOptionalStopDate = new Date(departDate.getTime() + (oneWayMins + stopChargeMins) * 60000);
+
+    const stopIsOffPeak = travelDayType === 'weekend' ? true : isThailandOffPeakNow(stopArriveDate);
+    const stopCostOffPeak = Math.round(kwhAtStop * 4.7);
+    const stopCostOnPeak = Math.round(kwhAtStop * 7.7);
+    const stopCostNow = stopIsOffPeak ? stopCostOffPeak : stopCostOnPeak;
+    const offPeakExtraSaveBaht = Math.max(0, stopCostOnPeak - stopCostOffPeak);
+
+    const totalH = Math.floor(totalElapsedMins / 60);
+    const totalM = totalElapsedMins % 60;
+    const totalElapsedText = totalH > 0 ? `${totalH} ชม. ${totalM} น.` : `${totalM} น.`;
+
+    return {
+      departStr: fmtClock(departDate),
+      stopArriveStr: fmtClock(stopArriveDate),
+      stopDepartStr: fmtClock(stopDepartDate),
+      destArriveStr: fmtClock(destArriveDate),
+      destArriveWithStopStr: fmtClock(destArriveWithOptionalStopDate),
+      isDestNextDay: destArriveDate.getDate() !== departDate.getDate(),
+      needsChargeStop,
+      stopChargeMins,
+      kwhAtStop,
+      stopIsOffPeak,
+      stopRateNow: stopIsOffPeak ? 4.7 : 7.7,
+      stopCostNow,
+      stopCostOffPeak,
+      offPeakExtraSaveBaht,
+      totalElapsedText
+    };
+  }, [nowClockMs, departureMode, customDepartTime, travelDayType, routeCalculation]);
 
   const handleSwapRoute = () => {
     const tempPlace = resolvedOrigin;
@@ -556,15 +636,16 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
   };
 
   const handleShareTripPlan = async () => {
-    const { originLoc, destLoc, drivingDistanceKm, driveTimeText, estTripEvCostBaht, estTripSavingsBaht, primaryStop } =
+    const { originLoc, destLoc, drivingDistanceKm, estTripEvCostBaht, estTripSavingsBaht, primaryStop } =
       routeCalculation;
     const mapsUrl = buildFullTripGoogleMapsUrl();
     const wpLine = hasWaypoint && waypointText.trim() ? `\nจุดแวะระหว่างทาง: ${waypointText.trim()}` : '';
     const weatherLine = destWeather ? `\nอากาศปลายทาง: ${destWeather.label} ${destWeather.tempC}°C` : '';
     const stopLine = primaryStop
-      ? `\nจุดแวะชาร์จหลัก: ${primaryStop.name} (กม.ที่ ${primaryStop.distFromOrigin} • ${primaryStop.power})`
+      ? `\nจุดแวะชาร์จหลัก: ${primaryStop.name} (กม.ที่ ${primaryStop.distFromOrigin} • ถึงเวลา ${etaPlan.stopArriveStr} • ${etaPlan.stopIsOffPeak ? 'Off-Peak 4.70 บ.' : 'On-Peak 7.70 บ.'})`
       : '';
-    const text = `แผนเดินทาง EV (JAECOO 5 EV • ความเร็ว ${cruiseSpeedKmh} กม./ชม.)\nต้นทาง: ${originLoc.name}${wpLine}\nปลายทาง: ${destLoc.name}${weatherLine}\nระยะทาง: ${drivingDistanceKm} กม. (${isRoundTrip ? 'รวมไป-กลับ' : 'ขาไปเที่ยวเดียว'}) • ${driveTimeText}\nงบค่าไฟ ~${estTripEvCostBaht} บ. (ประหยัดน้ำมัน ${estTripSavingsBaht} บ.)${stopLine}\nเปิดเส้นทางใน Google Maps:`;
+    const etaLine = `\nเวลาเดินทางจริง (ETA): ออก ${etaPlan.departStr} -> ถึงปลายทาง ${etaPlan.destArriveStr}${etaPlan.isDestNextDay ? ' (พรุ่งนี้)' : ''} (รวม ${etaPlan.totalElapsedText})`;
+    const text = `แผนเดินทาง EV (JAECOO 5 EV • ความเร็ว ${cruiseSpeedKmh} กม./ชม.)\nต้นทาง: ${originLoc.name}${wpLine}\nปลายทาง: ${destLoc.name}${weatherLine}${etaLine}\nระยะทาง: ${drivingDistanceKm} กม. (${isRoundTrip ? 'รวมไป-กลับ' : 'ขาไปเที่ยวเดียว'})\nงบค่าไฟ ~${estTripEvCostBaht} บ. (ประหยัดน้ำมัน ${estTripSavingsBaht} บ.)${stopLine}\nเปิดเส้นทางใน Google Maps:`;
 
     const res = await shareTextOrCopy({
       title: `แผนทริป EV: ${originLoc.name} -> ${destLoc.name}`,
@@ -988,6 +1069,140 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
             </div>
           </div>
         )}
+
+        {/* LIVE TRIP ETA CLOCK (INCL. CHARGING STOP) + OFF-PEAK DEPARTURE OPTIMIZER */}
+        <div className="p-3.5 rounded-2xl bg-gradient-to-br from-[#0e1f33] via-[#0c1727] to-slate-950 border border-cyan-500/40 space-y-3 text-xs">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <span className="font-extrabold text-white flex items-center gap-1.5">
+              <Clock size={14} className="text-cyan-400" />
+              <span>นาฬิกาถึงปลายทางจริง (ETA) & เรท Off-Peak</span>
+            </span>
+
+            <div className="flex items-center gap-1 bg-slate-950 p-0.5 rounded-xl border border-slate-800 text-[10px]">
+              <button
+                type="button"
+                onClick={() => setTravelDayType('today')}
+                className={`px-2 py-0.5 rounded-lg font-extrabold transition ${
+                  travelDayType === 'today' ? 'bg-cyan-500 text-slate-950' : 'text-slate-400'
+                }`}
+              >
+                วันนี้
+              </button>
+              <button
+                type="button"
+                onClick={() => setTravelDayType('weekend')}
+                className={`px-2 py-0.5 rounded-lg font-extrabold transition ${
+                  travelDayType === 'weekend' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400'
+                }`}
+              >
+                ส.-อา. (Off-Peak)
+              </button>
+            </div>
+          </div>
+
+          {/* Departure Time Selector Pills */}
+          <div className="grid grid-cols-4 gap-1.5 text-[11px]">
+            {[
+              { id: 'now', label: 'ออกตอนนี้' },
+              { id: 'early0530', label: '05:30 น.' },
+              { id: 'night2030', label: '20:30 น.' },
+              { id: 'custom', label: 'กำหนดเอง' }
+            ].map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setDepartureMode(opt.id)}
+                className={`py-1.5 px-1 rounded-xl font-extrabold border transition active:scale-95 whitespace-nowrap ${
+                  departureMode === opt.id
+                    ? 'bg-cyan-500 text-slate-950 border-cyan-400'
+                    : 'bg-slate-950 text-slate-300 border-slate-800'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          {departureMode === 'custom' && (
+            <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950 border border-cyan-500/40">
+              <span className="text-[11px] font-bold text-cyan-300">เลือกเวลาออกเดินทางที่ต้องการ:</span>
+              <input
+                type="time"
+                value={customDepartTime}
+                onChange={(e) => setCustomDepartTime(e.target.value)}
+                className="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 text-xs font-mono font-bold text-white focus:outline-none focus:border-cyan-400"
+              />
+            </div>
+          )}
+
+          {/* 3-Point Real Clock Timeline */}
+          <div className="grid grid-cols-3 gap-1.5 text-center">
+            <div className="p-2 rounded-xl bg-slate-950/90 border border-slate-800">
+              <span className="text-[10px] text-slate-400 block">ออกเดินทาง</span>
+              <span className="text-sm font-extrabold font-mono text-white block mt-0.5">
+                {etaPlan.departStr}
+              </span>
+              <span className="text-[10px] text-emerald-400 block truncate">ต้นทาง</span>
+            </div>
+
+            <div
+              className={`p-2 rounded-xl border ${
+                etaPlan.stopIsOffPeak
+                  ? 'bg-emerald-950/45 border-emerald-500/45'
+                  : 'bg-amber-950/35 border-amber-500/40'
+              }`}
+            >
+              <span className="text-[10px] text-slate-300 block">ถึงจุดแวะชาร์จ</span>
+              <span className="text-sm font-extrabold font-mono text-white block mt-0.5">
+                {etaPlan.stopArriveStr}
+              </span>
+              <span
+                className={`text-[10px] font-extrabold block ${
+                  etaPlan.stopIsOffPeak ? 'text-emerald-400' : 'text-amber-300'
+                }`}
+              >
+                {etaPlan.stopIsOffPeak ? 'Off-Peak 4.7 บ.' : 'On-Peak 7.7 บ.'}
+              </span>
+            </div>
+
+            <div className="p-2 rounded-xl bg-cyan-950/40 border border-cyan-500/40">
+              <span className="text-[10px] text-cyan-300 font-bold block">ถึงปลายทางจริง</span>
+              <span className="text-sm font-extrabold font-mono text-cyan-300 block mt-0.5">
+                {etaPlan.destArriveStr}
+              </span>
+              <span className="text-[10px] text-slate-300 block">
+                {etaPlan.needsChargeStop
+                  ? `รวมชาร์จ ~${etaPlan.stopChargeMins} น.`
+                  : `วิ่งตรง (${etaPlan.isDestNextDay ? 'พรุ่งนี้' : etaPlan.totalElapsedText})`}
+              </span>
+            </div>
+          </div>
+
+          {/* Off-Peak Savings Advice Strip */}
+          {etaPlan.stopIsOffPeak ? (
+            <div className="p-2.5 rounded-xl bg-emerald-950/55 border border-emerald-500/45 text-[11px] text-emerald-200 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Moon size={14} className="text-emerald-400 flex-shrink-0" />
+                <span className="leading-snug">
+                  <b>ตรงช่วง Off-Peak (4.70 บ./kWh)!</b> ชาร์จจุดแวะ ~{etaPlan.kwhAtStop} kWh ({etaPlan.stopChargeMins} น.) จ่ายเพียง <b className="text-emerald-300">{etaPlan.stopCostOffPeak} บ.</b> (ประหยัดกว่า On-Peak +{etaPlan.offPeakExtraSaveBaht} บ.)
+                </span>
+              </div>
+            </div>
+          ) : (
+            <div className="p-2.5 rounded-xl bg-amber-950/40 border border-amber-500/45 text-[11px] text-amber-200 flex items-center justify-between gap-2">
+              <div className="min-w-0 leading-snug">
+                <b>ถึงจุดแวะช่วง On-Peak (7.70 บ. • ~{etaPlan.stopCostNow} บ.)</b> — ออกเช้ามืด 05:30 น. / ค่ำ 20:30 น. หรือ ส.-อา. ประหยัดเพิ่ม <b className="text-emerald-300">+{etaPlan.offPeakExtraSaveBaht} บ.</b>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDepartureMode('early0530')}
+                className="px-2.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-[10px] whitespace-nowrap flex-shrink-0 active:scale-95 transition"
+              >
+                ลอง Off-Peak
+              </button>
+            </div>
+          )}
+        </div>
 
         {/* Clean 3-Stat Trip Summary Row */}
         <div className="grid grid-cols-3 gap-2 text-center text-xs">

@@ -1,7 +1,7 @@
 // Smart Occupancy, Booking Policy & Real-Time Tariff Analyzer for Thai EV Charging Networks
 
-export const APP_VERSION = 'v3.3.0';
-export const APP_BUILD_LABEL = 'SOS แบตต่ำ • ดาวเทียมจริง • แท็กตู้ & TOU ROI';
+export const APP_VERSION = 'v3.4.0';
+export const APP_BUILD_LABEL = 'ETA รวมเวลาชาร์จ + Off-Peak Optimizer • 119+ สถานี';
 
 const WALK_IN_PURE_PROVIDERS = [
   'PEA VOLTA',
