@@ -203,13 +203,13 @@ export function SosRescueModal({
                       {st.isReachable ? `วิ่งถึง (เหลือ ~${Math.max(1, st.arrivalEcoPct)}%)` : 'ระยะเกินแบตปัจจุบัน'}
                     </span>
                     <span className="text-[11px] font-mono font-bold text-amber-300">
-                      CCS2 ว่าง {st.ccs2.freeCcs2}/{st.ccs2.totalCcs2} • {st.powerKw || 120} kW
+                      CCS2 {st.ccs2.totalCcs2 || st.totalPlugs || 2} หัว • {st.powerKw || 120} kW
                     </span>
                   </div>
                   <h4 className="font-extrabold text-sm text-white leading-snug line-clamp-1">{st.name}</h4>
                   <p className="text-[11px] text-slate-400 flex items-center gap-1 mt-0.5">
                     <CheckCircle2 size={11} className="text-emerald-400 flex-shrink-0" />
-                    <span>{st.access.isPureWalkIn ? 'ไม่ต้องจอง ขับเข้าเสียบได้เลย' : 'ช่องว่างเข้าเสียบได้เลย'}</span>
+                    <span className="truncate">{st.access.occupancyBadgeText}</span>
                   </p>
                 </div>
 

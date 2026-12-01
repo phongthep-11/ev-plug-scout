@@ -427,18 +427,16 @@ class SpeechService {
         };
       } else {
         const altStation = stations.find(
-          (s) => s.id !== nextStation.id && getStationCcs2Status(s).isCcs2Available
+          (s) => s.id !== nextStation.id && getStationCcs2Status(s).hasCcs2
         );
         const altCcs2 = getStationCcs2Status(altStation);
         const altAccess = getStationAccessInfo(altStation);
         const altText = altStation
-          ? `แนะนำขับเลยไปที่ ${altStation.name} มีหัวชาร์จ CCS2 ว่างอยู่ ${altCcs2.freeCcs2} หัว ${altAccess.bookingShortBadge} ครับ`
-          : 'ขณะนี้สถานีข้างเคียงมีคิวหนาแน่นเช่นกันครับ';
+          ? `แนะนำขับเลยไปที่ ${altStation.name} มีหัวชาร์จ CCS2 ${altCcs2.totalCcs2 || altStation.totalPlugs || 2} หัว ตอนนี้${altAccess.occupancyBadgeText} แนะนำเช็กสดในแอปค่ายก่อนเข้าครับ`
+          : 'แนะนำเปิดแอปค่ายชาร์จเพื่อเช็กสถานะสดของสถานีข้างเคียงครับ';
 
         return {
-          text: `แจ้งเตือนครับ สถานีข้างหน้า ${nextStation.name} อีก ${nextStation.distanceKm} กิโลเมตร หัวชาร์จ CCS2 เต็มทุกหัวและมีคิวรอ ${
-            nextStation.waitingQueue || 1
-          } คันครับ ${altText}`,
+          text: `แจ้งเตือนครับ สถานีข้างหน้า ${nextStation.name} อีก ${nextStation.distanceKm} กิโลเมตร ${nextAccess.occupancyBadgeText} ${altText}`,
           targetStation: altStation || nextStation
         };
       }

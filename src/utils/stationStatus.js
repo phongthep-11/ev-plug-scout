@@ -1,7 +1,8 @@
 // Smart Occupancy, Booking Policy & Real-Time Tariff Analyzer for Thai EV Charging Networks
+import { getFreshCrowdReport, getCrowdStatusLabelTh } from '../services/crowdReportService';
 
-export const APP_VERSION = 'v3.8.0';
-export const APP_BUILD_LABEL = 'โหมดหนีคิวเทศกาล + จองสล็อตตาม ETA • 119+ สถานี';
+export const APP_VERSION = 'v3.9.0';
+export const APP_BUILD_LABEL = 'โอกาสว่างตามเวลาจริง (Honest Mode) + รายงานสด • 119+ สถานี';
 
 const WALK_IN_PURE_PROVIDERS = [
   'PEA VOLTA',
@@ -141,23 +142,27 @@ export function getStationAccessInfo(station) {
   const isPureWalkIn = WALK_IN_PURE_PROVIDERS.some(p => providerUpper.includes(p));
   const supportsAppBooking = BOOKING_SUPPORTED_PROVIDERS.some(p => providerUpper.includes(p));
 
-  // 1. Occupancy state (มีคนไหม / โล่งไหม / เข้าได้เลยไหม)
-  let occupancyState = 'FULL'; // 'EMPTY_ALL_FREE' | 'PARTIAL_FREE' | 'FULL'
-  let occupancyBadgeText = '';
-  let occupancySubText = '';
+  // 1. Honest Occupancy State (Live crowdsource report if < 2h, otherwise transparent time/network probability)
+  const honest = estimateStationFreeChance(station);
+  const liveFullOrBroken =
+    honest.liveReport && (honest.liveReport.status === 'full' || honest.liveReport.status === 'broken');
 
-  if (availPlugs === totalPlugs && availPlugs > 0) {
-    occupancyState = 'EMPTY_ALL_FREE';
-    occupancyBadgeText = `ยังไม่มีคนชาร์จ • โล่งว่างครบ ${availPlugs}/${totalPlugs} หัว`;
-    occupancySubText = 'ไม่มีรถจอดชาร์จอยู่เลย สามารถเลี้ยวเข้าจอดช่องไหนก็ได้ทันที';
-  } else if (availPlugs > 0) {
-    occupancyState = 'PARTIAL_FREE';
-    occupancyBadgeText = `มีรถชาร์จ ${occupiedPlugs} คัน • ยังว่างอีก ${availPlugs} หัว เข้าได้เลย`;
-    occupancySubText = `มีคนใช้งานอยู่บางช่อง แต่ยังเหลือช่องว่าง ${availPlugs} หัว ไม่ต้องรอคิว`;
-  } else {
+  let occupancyState = 'PARTIAL_FREE'; // 'EMPTY_ALL_FREE' | 'PARTIAL_FREE' | 'FULL'
+  const occupancyBadgeText = honest.badgeText;
+  let occupancySubText =
+    'คาดการณ์โอกาสว่างตามช่วงเวลาและค่ายชาร์จ แนะนำเปิดแอปค่ายเช็กหัวว่างสด 100% ก่อนเลี้ยวเข้า';
+
+  if (liveFullOrBroken) {
     occupancyState = 'FULL';
-    occupancyBadgeText = `มีคนชาร์จเต็มทุกหัว (${totalPlugs}/${totalPlugs}) • คิวรอ ${station.waitingQueue || 1} คัน`;
-    occupancySubText = 'ขณะนี้มีรถจอดชาร์จเต็มทุกช่อง ต้องรอคิวหรือเปลี่ยนไปสถานีถัดไป';
+    occupancySubText =
+      honest.liveReport.status === 'broken'
+        ? 'มีรายงานหน้างานล่าสุดว่าตู้ชำรุดหรือออฟไลน์ กรุณาเช็กแอปค่ายหรือเลือกตู้สำรอง'
+        : 'มีรายงานหน้างานล่าสุดว่าคิวเต็มทุกหัว แนะนำเช็กแอปค่ายหรือเปลี่ยนไปสถานีถัดไป';
+  } else if (honest.liveReport?.status === 'available') {
+    occupancyState = 'EMPTY_ALL_FREE';
+    occupancySubText = `มีรายงานยืนยันหน้างานล่าสุดว่าตู้ว่าง (${honest.liveReport.ageTextTh})`;
+  } else if (honest.chancePct >= 75) {
+    occupancyState = 'EMPTY_ALL_FREE';
   }
 
   // 2. Booking vs Walk-in policy (ต้องจองไหม หรือเข้าไปได้เลย)
@@ -165,37 +170,30 @@ export function getStationAccessInfo(station) {
   let bookingShortBadge = '';
   let bookingPolicyTitle = '';
   let bookingPolicyDetail = '';
-  let canEnterImmediately = availPlugs > 0;
+  const canEnterImmediately = !liveFullOrBroken;
 
   if (isPureWalkIn) {
     bookingType = 'WALK_IN_PURE';
-    bookingShortBadge = availPlugs > 0
-      ? 'ไม่ต้องจอง • ขับเข้าเสียบชาร์จได้เลย'
-      : 'ไม่ต้องจอง • รอรถคันหน้าชาร์จเสร็จ';
+    bookingShortBadge = liveFullOrBroken
+      ? 'ไม่ต้องจอง • ล่าสุดรายงานว่าเต็ม/ชำรุด'
+      : 'ไม่ต้องจอง (Walk-in) • แนะนำเช็กสดในแอปค่าย';
     bookingPolicyTitle = 'ค่ายนี้ไม่ต้องจองคิว (Walk-in 100%)';
-    bookingPolicyDetail = availPlugs > 0
-      ? 'ไม่มีระบบจองล็อกช่อง ขับรถเข้าจอดเสียบสาย CCS2 แล้วสแกน QR หน้าตู้ชาร์จได้เลยทันที'
-      : 'ไม่มีระบบจองล่วงหน้า ใครมาถึงก่อนเมื่อช่องว่างสามารถสแกนชาร์จได้ทันที';
+    bookingPolicyDetail =
+      'ไม่มีระบบจองล็อกช่อง แนะนำเปิดแอปค่ายเช็กหัวว่างสดก่อนเข้า จากนั้นขับจอดเสียบสาย CCS2 แล้วสแกน QR หน้าตู้ได้เลย';
   } else if (supportsAppBooking) {
     bookingType = 'WALK_IN_OR_BOOK';
-    if (availPlugs === totalPlugs) {
-      bookingShortBadge = 'เข้าชาร์จได้เลย (ไม่มีคิวจอง) • หรือจองในแอปได้';
-    } else if (availPlugs > 0) {
-      bookingShortBadge = 'ช่องว่างเข้าได้เลย • หรือกดจองล็อกหัวในแอปได้';
-    } else {
-      bookingShortBadge = 'ตู้เต็ม • กดจองคิวถัดไปในแอปก่อนเข้าได้';
-    }
+    bookingShortBadge = liveFullOrBroken
+      ? 'ล่าสุดรายงานว่าเต็ม • เช็กคิว/จองล่วงหน้าในแอปค่าย'
+      : 'เข้าได้เลยเมื่อว่าง • รองรับจองล่วงหน้าในแอปค่าย';
     bookingPolicyTitle = 'เข้าชาร์จได้เลยเมื่อช่องว่าง / รองรับการจองล่วงหน้าในแอป';
-    bookingPolicyDetail = availPlugs > 0
-      ? `ขณะนี้ช่องที่ว่างยังไม่มีคิวจองล็อกไว้ พี่นิคขับเข้าจอดสแกน QR หน้าตู้ได้เลย หรือกดจองล็อกหัวในแอป ${station.provider} ก่อนถึงปั๊มก็ได้ครับ`
-      : `ขณะนี้มีคนใช้งานเต็มทุกหัว แนะนำเปิดแอป ${station.provider} เพื่อเช็กเวลาว่างหรือจองคิวถัดไปก่อนเข้าครับ`;
+    bookingPolicyDetail = `รองรับทั้งขับเข้าสแกนหน้าตู้เมื่อช่องว่าง และจองล็อกหัวชาร์จล่วงหน้าในแอป ${station.provider} แนะนำเปิดแอปค่ายเช็กหัวว่างสดก่อนถึงปั๊มครับ`;
   } else {
     bookingType = 'WALK_IN_PURE';
-    bookingShortBadge = availPlugs > 0
-      ? 'ไม่ต้องจอง • เข้าชาร์จได้เลยทันที'
-      : 'มีคนชาร์จเต็มชั่วคราว';
+    bookingShortBadge = liveFullOrBroken
+      ? 'ล่าสุดรายงานว่าเต็ม/ชำรุด'
+      : 'ไม่ต้องจอง • แนะนำเช็กสดในแอปค่าย';
     bookingPolicyTitle = 'สามารถขับเข้าชาร์จได้เลยเมื่อช่องว่าง';
-    bookingPolicyDetail = 'ขับเข้าช่องว่าง เสียบสายชาร์จ และสแกน QR หน้าตู้ได้เลย';
+    bookingPolicyDetail = 'แนะนำเช็กหัวว่างสดในแอปค่ายก่อนเข้า จากนั้นเสียบสายชาร์จและสแกน QR หน้าตู้ได้เลย';
   }
 
   // 3. Real-time Tariff & Session Cost (30% -> 80% = +33.5 kWh on JAECOO 5 EV Ultra)
@@ -354,41 +352,138 @@ export function getStationCcs2Status(station) {
   };
 }
 
-// Build Natural Thai AI Co-Pilot Voice Script ("ข้างหน้ามีที่ชาร์จ CCS2 นะ และว่างอยู่")
+// Honest Time/Day/Network-Based Free-Chance Probability Model (Transparently labeled as estimated unless live-reported!)
+export function estimateStationFreeChance(station, nowDate = new Date()) {
+  if (!station) {
+    return {
+      chancePct: 75,
+      tier: 'high',
+      badgeText: 'โอกาสว่าง ~75% (คาดการณ์)',
+      liveReport: null
+    };
+  }
+
+  // If someone verified this station on-site within the last 2 hours, surface that live timestamped report first!
+  const liveReport = getFreshCrowdReport(station.id);
+  if (liveReport) {
+    if (liveReport.status === 'available') {
+      return {
+        chancePct: 95,
+        tier: 'live_free',
+        badgeText: `${getCrowdStatusLabelTh('available')} (${liveReport.ageTextTh})`,
+        liveReport
+      };
+    }
+    if (liveReport.status === 'full') {
+      return {
+        chancePct: 15,
+        tier: 'live_full',
+        badgeText: `${getCrowdStatusLabelTh('full')} (${liveReport.ageTextTh})`,
+        liveReport
+      };
+    }
+    if (liveReport.status === 'broken') {
+      return {
+        chancePct: 25,
+        tier: 'live_broken',
+        badgeText: `${getCrowdStatusLabelTh('broken')} (${liveReport.ageTextTh})`,
+        liveReport
+      };
+    }
+  }
+
+  const day = nowDate.getDay(); // 0=Sun, 6=Sat
+  const isWeekend = day === 0 || day === 6;
+  const hour = nowDate.getHours();
+  const profile = getFestivalQueueProfile(station);
+  const totalPlugs = Math.max(1, Number(station.totalPlugs) || station.plugs?.length || 2);
+
+  // Base free-chance by real Thailand highway/city charging traffic patterns
+  let chance = 80;
+  if (hour >= 0 && hour < 6) {
+    chance = 94; // Late night / early dawn: almost always empty
+  } else if (hour >= 6 && hour < 10) {
+    chance = isWeekend ? 74 : 84;
+  } else if (hour >= 10 && hour < 17) {
+    chance = isWeekend ? 56 : 74; // Weekend daytime travel peak
+  } else if (hour >= 17 && hour < 21) {
+    chance = isWeekend ? 58 : 62; // Evening commute / return rush
+  } else if (hour === 22) {
+    chance = 66; // First hour of Off-Peak 22:00 rush
+  } else {
+    chance = 85; // 21:00 or 23:00
+  }
+
+  // Adjust by network crowd profile & plug count
+  if (profile.isHighCrowdHoliday) {
+    chance -= isWeekend ? 16 : 8;
+  } else if (profile.isHiddenGem) {
+    chance += 8;
+  }
+
+  if (totalPlugs >= 6) chance += 8;
+  else if (totalPlugs >= 4) chance += 4;
+  else if (totalPlugs <= 1) chance -= 12;
+
+  const chancePct = Math.max(25, Math.min(96, Math.round(chance / 5) * 5));
+  const tier = chancePct >= 75 ? 'high' : chancePct >= 55 ? 'medium' : 'busy';
+  const tierLabel = chancePct >= 75 ? 'มีโอกาสว่างสูง' : chancePct >= 55 ? 'มีโอกาสว่างปานกลาง' : 'ช่วงคนใช้เยอะ';
+
+  return {
+    chancePct,
+    tier,
+    badgeText: `โอกาสว่าง ~${chancePct}% • ${tierLabel} (คาดการณ์)`,
+    shortBadgeText: `โอกาสว่าง ~${chancePct}% (คาดการณ์)`,
+    liveReport: null
+  };
+}
+
+// Build Natural Honest Thai AI Co-Pilot Voice Script (Transparent: never fakes live server status!)
 export function buildAiCoPilotCcs2Message(station, customDistKm = null) {
   if (!station) return null;
   const ccs2 = getStationCcs2Status(station);
   const access = getStationAccessInfo(station);
+  const honest = estimateStationFreeChance(station);
   const distVal = customDistKm != null ? customDistKm : station.distanceKm;
   const distText = distVal != null ? `อีก ${distVal} กิโลเมตร ` : '';
   const kwText = station.powerKw ? `กำลังไฟ ${station.powerKw} กิโลวัตต์ ` : '';
+  const cleanName = String(station.name || '')
+    .replace(/^EV Station PluZ\s*-\s*/i, 'ปตท. พลัส ')
+    .replace(/^PEA VOLTA\s*-\s*/i, 'พีอีเอ โวลต้า ')
+    .replace(/^EA Anywhere\s*-\s*/i, 'อีเอ ')
+    .slice(0, 48);
 
-  if (ccs2.isCcs2Available) {
-    const cleanName = String(station.name || '')
-      .replace(/^EV Station PluZ\s*-\s*/i, 'ปตท. พลัส ')
-      .replace(/^PEA VOLTA\s*-\s*/i, 'พีอีเอ โวลต้า ')
-      .replace(/^EA Anywhere\s*-\s*/i, 'อีเอ ')
-      .slice(0, 48);
-    const bookingText = access?.isPureWalkIn ? 'ไม่ต้องจอง เข้าชาร์จได้เลยครับ' : 'เข้าชาร์จได้เลยครับ';
+  if (honest.liveReport) {
+    if (honest.liveReport.status === 'available') {
+      return {
+        isAvailable: true,
+        ccs2,
+        access,
+        honest,
+        speechText: `พี่นิคครับ ข้างหน้า${distText}มีที่ชาร์จ CCS2 ที่ ${cleanName} ${kwText}มีรายงานหน้างานเมื่อ ${honest.liveReport.ageTextTh} ว่าตู้ว่างอยู่ครับ`,
+        shortTitle: `ข้างหน้า${distText}ยืนยันหน้างานว่าตู้ CCS2 ว่าง (${honest.liveReport.ageTextTh})`,
+        shortSub: `${station.name} • ${station.powerKw || 120} kW • ${access.currentRateBaht.toFixed(2)} บ.`
+      };
+    }
     return {
-      isAvailable: true,
+      isAvailable: false,
       ccs2,
       access,
-      speechText: `พี่นิคครับ ข้างหน้า${distText}มีที่ชาร์จ CCS2 ที่ ${cleanName} ${kwText}ว่างอยู่ ${ccs2.freeCcs2} หัว ${bookingText}`,
-      shortTitle: `ข้างหน้า${distText}มีที่ชาร์จ CCS2 ว่างอยู่ (${ccs2.freeCcs2}/${ccs2.totalCcs2} หัว)`,
-      shortSub: `${station.name} • ${station.powerKw || 120} kW • ${
-        access?.isPureWalkIn ? 'ไม่ต้องจอง' : 'เข้าได้เลย'
-      } • ${access.currentRateBaht.toFixed(2)} บ.`
+      honest,
+      speechText: `แจ้งเตือนครับพี่นิค ข้างหน้า${distText}สถานี ${cleanName} มีรายงานเมื่อ ${honest.liveReport.ageTextTh} ว่าตู้เต็มหรือชำรุด แนะนำเช็กแอปค่ายหรือเลยไปตู้ถัดไปครับ`,
+      shortTitle: `ข้างหน้า${distText}${honest.badgeText}`,
+      shortSub: `${station.name} • แนะนำเช็กสดในแอปค่ายหรือไปตู้ถัดไป`
     };
   }
 
   return {
-    isAvailable: false,
+    isAvailable: honest.chancePct >= 50,
     ccs2,
     access,
-    speechText: `แจ้งเตือนครับพี่นิค ข้างหน้า${distText}สถานี ${station.name} หัวชาร์จ CCS2 เต็มทุกช่องครับ แนะนำขับเลยไปตู้ถัดไปครับ`,
-    shortTitle: `ข้างหน้า${distText}หัวชาร์จ CCS2 เต็มทุกช่อง`,
-    shortSub: `${station.name} • แนะนำขับเลยไปสถานีถัดไป`
+    honest,
+    speechText: `พี่นิคครับ ข้างหน้า${distText}มีที่ชาร์จ CCS2 ที่ ${cleanName} ${kwText}มี ${ccs2.totalCcs2 || station.totalPlugs || 2} หัว โอกาสว่างตอนนี้ประมาณ ${honest.chancePct} เปอร์เซ็นต์ แนะนำเช็กหัวว่างสดในแอปค่ายก่อนเลี้ยวเข้าครับ`,
+    shortTitle: `ข้างหน้า${distText}มีตู้ CCS2 (${ccs2.totalCcs2 || station.totalPlugs || 2} หัว • โอกาสว่าง ~${honest.chancePct}%)`,
+    shortSub: `${station.name} • ${station.powerKw || 120} kW • คาดการณ์ตามเวลา (เช็กสดในแอปค่าย)`
   };
 }
 

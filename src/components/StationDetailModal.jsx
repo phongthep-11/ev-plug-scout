@@ -31,8 +31,10 @@ import {
   getProviderAppLink,
   STATION_QUICK_TAGS,
   getStationTagsMap,
-  toggleStationTag
+  toggleStationTag,
+  estimateStationFreeChance
 } from '../utils/stationStatus';
+import { submitCrowdReport } from '../services/crowdReportService';
 import { shareTextOrCopy } from '../utils/shareUtils';
 
 const PROVIDER_HOTLINES = {
@@ -67,6 +69,7 @@ function getStationHotline(provider = '') {
 
 export function StationDetailModal({ station, carData, batteryPct = 80, onClose, onNavigate, onReportStatus, onCompare }) {
   const [reportFeedback, setReportFeedback] = useState('');
+  const [lastReportedType, setLastReportedType] = useState(null);
   const [isFavorite, setIsFavorite] = useState(false);
   const [stationMemo, setStationMemo] = useState('');
   const [selectedTagIds, setSelectedTagIds] = useState([]);
@@ -100,6 +103,8 @@ export function StationDetailModal({ station, carData, batteryPct = 80, onClose,
   if (!station) return null;
 
   const access = getStationAccessInfo(station);
+  const honest = estimateStationFreeChance(station);
+  const appLinkInfo = getProviderAppLink(station.provider, station.providerAppUrl);
 
   // Calculate JAECOO 5 EV Arrival Battery & Charge Time/Cost to 80%
   const batterySizeKwh = carData?.batterySizeKwh || 67.0;
@@ -199,13 +204,31 @@ export function StationDetailModal({ station, carData, batteryPct = 80, onClose,
     speechService.speak(text);
   };
 
-  const handleQuickReport = (type, text) => {
+  const handleQuickReport = async (type, text) => {
     soundEffects.playAlert();
+    setLastReportedType(type);
     setReportFeedback(text);
+    await submitCrowdReport(station.id, type, station.name);
     if (onReportStatus) {
       onReportStatus(station.id, type);
     }
-    setTimeout(() => setReportFeedback(''), 4000);
+    setTimeout(() => setReportFeedback(''), 6000);
+  };
+
+  const handleShareCrowdStatusToLine = async () => {
+    const nowTime = new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
+    const statusTxt =
+      lastReportedType === 'available'
+        ? 'ตู้ว่างเข้าชาร์จได้เลย'
+        : lastReportedType === 'full'
+        ? 'ตู้เต็ม / มีคิวรอ'
+        : 'แจ้งหัวจ่ายชำรุด';
+    const text = `อัปเดตหน้างานจริง (${nowTime} น.)\nสถานี: ${station.name}\nสถานะ: ${statusTxt}\nกำลังไฟ: ${station.power}\nแชร์จากแอป EV Plug Scout`;
+    const res = await shareTextOrCopy({ title: `อัปเดตสถานะ ${station.name}`, text });
+    if (res.message) {
+      setShareFeedback(res.message);
+      setTimeout(() => setShareFeedback(''), 3500);
+    }
   };
 
   return (
@@ -321,16 +344,36 @@ export function StationDetailModal({ station, carData, batteryPct = 80, onClose,
             </span>
           </div>
 
-          <div className="p-2.5 rounded-xl bg-slate-950/75 border border-slate-800/90 space-y-1">
-            <div className="text-xs font-extrabold text-emerald-300 flex items-center gap-1.5">
-              <span
-                className={`w-2 h-2 rounded-full ${
-                  access.availPlugs > 0 ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
-                }`}
-              />
-              <span>สถานะคนใช้งานตอนนี้: {access.occupancyBadgeText}</span>
+          <div className="p-2.5 rounded-xl bg-slate-950/75 border border-slate-800/90 space-y-1.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="text-xs font-extrabold text-emerald-300 flex items-center gap-1.5">
+                <span
+                  className={`w-2 h-2 rounded-full flex-shrink-0 ${
+                    honest.tier === 'live_full' || honest.tier === 'live_broken'
+                      ? 'bg-rose-400'
+                      : honest.tier === 'busy'
+                      ? 'bg-amber-400'
+                      : 'bg-emerald-400 animate-pulse'
+                  }`}
+                />
+                <span>{honest.badgeText}</span>
+              </div>
+
+              <a
+                href={appLinkInfo.openUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-2 py-0.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/45 text-cyan-300 text-[10px] font-extrabold flex items-center gap-1 whitespace-nowrap"
+              >
+                <ExternalLink size={10} />
+                <span>เช็กสดแอป {appLinkInfo.appName}</span>
+              </a>
             </div>
-            <p className="text-[11px] text-slate-300 leading-relaxed">{access.bookingPolicyDetail}</p>
+            <p className="text-[11px] text-slate-300 leading-relaxed">
+              {honest.liveReport
+                ? 'ข้อมูลจากรายงานหน้างานล่าสุด (อัปเดตอัตโนมัติ หมดอายุใน 2 ชม.) — แนะนำเช็กซ้ำในแอปค่ายก่อนเลี้ยวเข้าครับ'
+                : 'ประเมินโอกาสว่างตามช่วงเวลาและค่ายชาร์จ (ค่ายในไทยปิด API สาธารณะ) กรุณาแตะปุ่ม "เช็กสดแอปค่าย" เพื่อดูหัวว่างเรียลไทม์ 100% ครับ'}
+            </p>
           </div>
         </div>
 
@@ -380,15 +423,15 @@ export function StationDetailModal({ station, carData, batteryPct = 80, onClose,
           </button>
         </div>
 
-        {/* Real-time Plugs Status */}
+        {/* Station Plug Inventory (Honest Hardware Specs) */}
         <div className="my-4">
           <div className="flex items-center justify-between mb-2.5">
             <h3 className="text-sm font-semibold text-white flex items-center gap-1.5">
               <Zap size={16} className="text-emerald-400" />
-              <span>สถานะหัวชาร์จแต่ละช่อง (เช็กคิวจองรายหัว)</span>
+              <span>หัวชาร์จทั้งหมดของสถานีนี้ ({station.totalPlugs} ช่อง)</span>
             </h3>
-            <span className="text-xs text-emerald-400 font-bold">
-              ว่างเข้าได้เลย {station.availablePlugs}/{station.totalPlugs} ช่อง
+            <span className="text-[11px] text-cyan-300 font-bold">
+              เช็กสถานะสดในแอปค่าย
             </span>
           </div>
 
@@ -638,9 +681,19 @@ export function StationDetailModal({ station, carData, batteryPct = 80, onClose,
           </div>
 
           {reportFeedback ? (
-            <div className="p-2 rounded-xl bg-emerald-950/60 border border-emerald-500/40 text-emerald-300 text-xs flex items-center gap-2">
-              <CheckCircle2 size={15} />
-              <span>{reportFeedback}</span>
+            <div className="p-2.5 rounded-xl bg-emerald-950/60 border border-emerald-500/40 text-emerald-300 text-xs space-y-2">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 size={15} className="flex-shrink-0" />
+                <span>{reportFeedback}</span>
+              </div>
+              <button
+                type="button"
+                onClick={handleShareCrowdStatusToLine}
+                className="w-full py-1.5 px-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-[11px] flex items-center justify-center gap-1.5 active:scale-95 transition"
+              >
+                <Share2 size={12} />
+                <span>แชร์รายงานหน้างานสดนี้ให้เพื่อน EV เข้า LINE</span>
+              </button>
             </div>
           ) : (
             <div className="grid grid-cols-3 gap-1.5">

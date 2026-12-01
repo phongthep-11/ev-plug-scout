@@ -194,9 +194,9 @@ export function StationCompareModal({
 
                   {/* Plugs & Occupancy */}
                   <div className="p-2 rounded-xl bg-slate-900/90 border border-slate-800">
-                    <span className="text-[10px] text-slate-400 block">สถานะหัวชาร์จ</span>
-                    <div className="font-extrabold text-emerald-400 text-xs">
-                      ว่าง {access.availPlugs}/{access.totalPlugs} หัว
+                    <span className="text-[10px] text-slate-400 block">หัวชาร์จ / โอกาสว่าง</span>
+                    <div className="font-extrabold text-emerald-400 text-xs leading-snug">
+                      {access.totalPlugs} หัว • {access.occupancyBadgeText.replace(' (คาดการณ์)', '')}
                     </div>
                     <div className="text-[10px] text-slate-300 mt-0.5 flex items-center gap-1">
                       {access.isPureWalkIn ? (

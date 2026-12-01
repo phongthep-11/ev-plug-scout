@@ -44,8 +44,11 @@ import {
   buildAiCoPilotCcs2Message,
   isStationAheadOnHeading,
   getStationTagsMap,
-  getFestivalQueueProfile
+  getFestivalQueueProfile,
+  estimateStationFreeChance,
+  getProviderAppLink
 } from './utils/stationStatus';
+import { syncCrowdReportsFromCloud } from './services/crowdReportService';
 import {
   searchLocalThailandPlaces,
   searchOnlineThailandPlaces,
@@ -137,11 +140,18 @@ export function App() {
   const [isFilterDrawerOpen, setIsFilterDrawerOpen] = useState(false);
   const [isBatteryPickerOpen, setIsBatteryPickerOpen] = useState(false);
   const [stationTagsMap, setStationTagsMap] = useState(() => getStationTagsMap());
+  const [crowdVersion, setCrowdVersion] = useState(0);
 
   useEffect(() => {
     const syncTags = () => setStationTagsMap(getStationTagsMap());
+    const syncCrowd = () => setCrowdVersion((v) => v + 1);
     window.addEventListener('ev-station-tags-updated', syncTags);
-    return () => window.removeEventListener('ev-station-tags-updated', syncTags);
+    window.addEventListener('ev-crowd-reports-updated', syncCrowd);
+    syncCrowdReportsFromCloud();
+    return () => {
+      window.removeEventListener('ev-station-tags-updated', syncTags);
+      window.removeEventListener('ev-crowd-reports-updated', syncCrowd);
+    };
   }, []);
 
   // Live GPS AI Co-Pilot: Proactively announces upcoming free CCS2 fast chargers while driving
@@ -650,23 +660,15 @@ export function App() {
     };
   }, []);
 
-  const handleRefresh = () => {
+  // Honest Refresh: Never fakes random plug counts — syncs real cloud crowdsource reports & recalculates time-based probabilities
+  const handleRefresh = async () => {
     setIsRefreshing(true);
     soundEffects.playListening();
+    await syncCrowdReportsFromCloud();
+    setCrowdVersion((v) => v + 1);
     setTimeout(() => {
-      setStations(prev => prev.map(s => {
-        const shouldTweak = Math.random() > 0.6;
-        if (!shouldTweak) return s;
-
-        const isFull = s.availablePlugs === 0;
-        const maxPlugs = Math.max(1, s.totalPlugs || s.plugs?.length || 4);
-        const newAvailable = isFull
-          ? 1
-          : Math.min(maxPlugs, Math.max(0, s.availablePlugs + (Math.random() > 0.5 ? 1 : -1)));
-        return syncStationPlugs(s, newAvailable);
-      }));
       setIsRefreshing(false);
-    }, 600);
+    }, 450);
   };
 
   const openExternalUrl = (url) => {
@@ -1241,13 +1243,17 @@ export function App() {
                     </div>
                   )}
 
-                  {/* Focused Nearest Available Charger Card */}
-                  {nearestFree && nearestAccess && (
+                  {/* Focused Nearest Available Charger Card (Honest Occupancy + 1-Tap Official App Check) */}
+                  {nearestFree && nearestAccess && (() => {
+                    void crowdVersion;
+                    const nearestHonest = estimateStationFreeChance(nearestFree);
+                    const nearestApp = getProviderAppLink(nearestFree.provider, nearestFree.providerAppUrl);
+                    return (
                     <div className="p-3.5 rounded-2xl bg-slate-950/85 border border-emerald-500/30 space-y-2.5">
                       <div className="flex items-center justify-between gap-2 text-xs">
                         <span className="text-emerald-400 font-extrabold flex items-center gap-1">
                           <Zap size={13} className="fill-emerald-400" />
-                          <span>ตู้ว่างใกล้สุดตอนนี้</span>
+                          <span>ตู้ชาร์จ CCS2 ใกล้สุดตอนนี้</span>
                         </span>
                         <span className="font-mono font-extrabold text-white text-xs">
                           {nearestFree.distanceKm != null ? `${nearestFree.distanceKm} กม.` : 'ใกล้คุณ'} • {nearestFree.powerKw || 120} kW
@@ -1255,13 +1261,16 @@ export function App() {
                       </div>
 
                       <div>
-                        <h3 className="text-white font-extrabold text-sm sm:text-base leading-snug line-clamp-1">
+                        <h3
+                          onClick={() => setSelectedStation(nearestFree)}
+                          className="text-white font-extrabold text-sm sm:text-base leading-snug line-clamp-1 cursor-pointer hover:text-emerald-300"
+                        >
                           {nearestFree.name}
                         </h3>
                         <div className="flex items-center justify-between gap-2 mt-1 text-[11px]">
                           <span className="text-emerald-300 font-bold truncate flex items-center gap-1.5">
                             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse flex-shrink-0" />
-                            <span className="truncate">{nearestAccess.occupancyBadgeText}</span>
+                            <span className="truncate">{nearestHonest.badgeText}</span>
                           </span>
                           <span className="text-cyan-300 font-bold whitespace-nowrap flex-shrink-0 flex items-center gap-1">
                             {nearestAccess.isPureWalkIn ? (
@@ -1269,18 +1278,20 @@ export function App() {
                             ) : (
                               <CalendarCheck size={11} />
                             )}
-                            <span>{nearestAccess.isPureWalkIn ? 'ไม่ต้องจอง' : 'เข้าได้เลย'}</span>
+                            <span>{nearestAccess.isPureWalkIn ? 'ไม่ต้องจอง' : 'จองได้'}</span>
                           </span>
                         </div>
                       </div>
 
                       <div className="grid grid-cols-5 gap-2 pt-0.5">
-                        <button
-                          onClick={() => setSelectedStation(nearestFree)}
-                          className="col-span-2 min-h-[42px] py-2 px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 font-bold text-xs active:scale-95 transition"
+                        <a
+                          href={nearestApp.openUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="col-span-2 min-h-[42px] py-2 px-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 font-extrabold text-xs flex items-center justify-center truncate active:scale-95 transition"
                         >
-                          ดูหัวชาร์จ
-                        </button>
+                          <span className="truncate">เช็กสดแอปค่าย</span>
+                        </a>
                         <button
                           onClick={() => handleNavigate(nearestFree)}
                           className="col-span-3 min-h-[42px] py-2 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs sm:text-sm shadow flex items-center justify-center gap-1.5 active:scale-95 transition"
@@ -1290,7 +1301,8 @@ export function App() {
                         </button>
                       </div>
                     </div>
-                  )}
+                    );
+                  })()}
                 </div>
               );
             })()}
@@ -1719,6 +1731,7 @@ export function App() {
                     key={station.id}
                     station={station}
                     quickTagIds={stationTagsMap[station.id] || []}
+                    crowdVersion={crowdVersion}
                     onSelect={(s) => setSelectedStation(s)}
                     onNavigate={(s) => handleNavigate(s)}
                   />

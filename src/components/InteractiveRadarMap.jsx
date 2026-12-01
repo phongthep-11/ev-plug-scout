@@ -16,9 +16,16 @@ import {
   Crosshair,
   Globe,
   Radio,
-  Loader2
+  Loader2,
+  ExternalLink
 } from 'lucide-react';
-import { getStationAccessInfo, getStationTags, getFestivalQueueProfile } from '../utils/stationStatus';
+import {
+  getStationAccessInfo,
+  getStationTags,
+  getFestivalQueueProfile,
+  estimateStationFreeChance,
+  getProviderAppLink
+} from '../utils/stationStatus';
 import { scanNearbyOsmChargers } from '../services/placeSearchService';
 
 function getBrandHexColors(provider = '') {
@@ -61,7 +68,11 @@ export function InteractiveRadarMap({
   useEffect(() => {
     const onTagsChange = () => setTagsVersion((v) => v + 1);
     window.addEventListener('ev-station-tags-updated', onTagsChange);
-    return () => window.removeEventListener('ev-station-tags-updated', onTagsChange);
+    window.addEventListener('ev-crowd-reports-updated', onTagsChange);
+    return () => {
+      window.removeEventListener('ev-station-tags-updated', onTagsChange);
+      window.removeEventListener('ev-crowd-reports-updated', onTagsChange);
+    };
   }, []);
 
   const centerLat = userLocation?.lat || 13.8434;
@@ -307,6 +318,8 @@ export function InteractiveRadarMap({
   };
 
   const activeAccess = activeStation ? getStationAccessInfo(activeStation) : null;
+  const activeHonest = activeStation ? estimateStationFreeChance(activeStation) : null;
+  const activeAppLink = activeStation ? getProviderAppLink(activeStation.provider, activeStation.providerAppUrl) : null;
 
   return (
     <div className="rounded-3xl bg-gradient-to-b from-[#0f192b] to-[#09101d] border border-emerald-500/40 overflow-hidden shadow-[0_8px_35px_rgba(0,0,0,0.45)] space-y-3 p-3 sm:p-4 animate-fade-in">
@@ -587,9 +600,11 @@ export function InteractiveRadarMap({
 
             <div className="text-right flex-shrink-0">
               <span className="px-2.5 py-1 rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-extrabold text-xs block">
-                ว่าง {activeStation.availablePlugs}/{activeStation.totalPlugs} หัว
+                {activeHonest?.liveReport ? 'รายงานสด' : `โอกาสว่าง ~${activeHonest?.chancePct || 75}%`}
               </span>
-              <span className="text-[11px] text-amber-300 font-mono font-bold block mt-1">{activeStation.power}</span>
+              <span className="text-[11px] text-amber-300 font-mono font-bold block mt-1">
+                {activeStation.power} • {activeStation.totalPlugs || 2} หัว
+              </span>
             </div>
           </div>
 
@@ -597,10 +612,12 @@ export function InteractiveRadarMap({
             <span className="text-emerald-300 font-bold flex items-center gap-1.5">
               <span
                 className={`w-2 h-2 rounded-full ${
-                  activeAccess.availPlugs > 0 ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
+                  activeHonest?.tier === 'live_full' || activeHonest?.tier === 'live_broken'
+                    ? 'bg-rose-400'
+                    : 'bg-emerald-400 animate-pulse'
                 }`}
               />
-              <span>{activeAccess.occupancyBadgeText}</span>
+              <span>{activeHonest?.badgeText || activeAccess.occupancyBadgeText}</span>
             </span>
 
             <span
@@ -639,21 +656,32 @@ export function InteractiveRadarMap({
             );
           })()}
 
-          <div className="grid grid-cols-2 gap-2 pt-1">
+          <div className="grid grid-cols-3 gap-1.5 pt-1">
+            {activeAppLink && (
+              <a
+                href={activeAppLink.openUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[42px] py-2 px-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 font-extrabold text-[11px] border border-cyan-500/40 flex items-center justify-center gap-1 active:scale-95 transition truncate"
+              >
+                <ExternalLink size={12} className="flex-shrink-0" />
+                <span className="truncate">เช็กสดแอป</span>
+              </a>
+            )}
             <button
               onClick={() => onSelectStation && onSelectStation(activeStation)}
-              className="min-h-[42px] py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs border border-slate-700 flex items-center justify-center gap-1.5 active:scale-95 transition"
+              className="min-h-[42px] py-2 px-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-[11px] border border-slate-700 flex items-center justify-center gap-1 active:scale-95 transition truncate"
             >
-              <Zap size={14} className="text-emerald-400" />
-              <span>ดูหัวชาร์จ / โน้ต</span>
+              <Zap size={12} className="text-emerald-400 flex-shrink-0" />
+              <span className="truncate">แจ้ง/โน้ต</span>
             </button>
 
             <button
               onClick={() => onNavigate && onNavigate(activeStation)}
-              className="min-h-[42px] py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs flex items-center justify-center gap-1.5 shadow active:scale-95 transition"
+              className="min-h-[42px] py-2 px-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-[11px] flex items-center justify-center gap-1 shadow active:scale-95 transition truncate"
             >
-              <Navigation size={14} className="stroke-[2.5]" />
-              <span>นำทาง Google Maps</span>
+              <Navigation size={13} className="stroke-[2.5] flex-shrink-0" />
+              <span>นำทาง</span>
             </button>
           </div>
         </div>

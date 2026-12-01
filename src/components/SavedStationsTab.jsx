@@ -23,6 +23,7 @@ import {
 import { speechService } from '../services/speechService';
 import { soundEffects } from '../services/soundEffects';
 import { getStationAccessInfo, APP_VERSION, APP_BUILD_LABEL } from '../utils/stationStatus';
+import { getCrowdCloudUrl, setCrowdCloudUrl, syncCrowdReportsFromCloud } from '../services/crowdReportService';
 import { EvSurvivalGuide } from './EvSurvivalGuide';
 import {
   searchLocalThailandPlaces,
@@ -83,6 +84,7 @@ export function SavedStationsTab({ stations, userLocation, onSelect, onNavigate,
   const [showPlaceDropdown, setShowPlaceDropdown] = useState(false);
   const [feedbackMsg, setFeedbackMsg] = useState('');
   const [backupCodeText, setBackupCodeText] = useState('');
+  const [crowdCloudUrlInput, setCrowdCloudUrlInput] = useState(() => getCrowdCloudUrl());
 
   const searchTimerRef = useRef(null);
 
@@ -636,10 +638,10 @@ export function SavedStationsTab({ stations, userLocation, onSelect, onNavigate,
                 <span className="text-slate-400 font-semibold">{APP_BUILD_LABEL}</span>
               </div>
               <ul className="text-slate-300 space-y-0.5 list-disc list-inside text-[11px]">
-                <li>โหมดหนีคิวเทศกาล (Festival Anti-Queue Mode): กันแบต 30% + ชาร์จไว 75% + เลี่ยง ปตท. สายหลัก</li>
-                <li>ผู้ช่วยเตือนจองสล็อตล่วงหน้าตามเวลา ETA พร้อมปุ่ม 1 คลิกเปิดแอป PluZ / Altervim / SHARGE จองคิว</li>
-                <li>ปุ่มกรองด่วน "หลบคิวเทศกาล" ทั้งบนหน้าแรกและแผนที่ถนน/ดาวเทียม (คัดค่ายรองคนน้อยกว่า)</li>
-                <li>Android Auto Dual-Screen HUD + Car Audio Ducking + คู่มือฉุกเฉิน JAECOO 5 EV ออฟไลน์ 6 หัวข้อ</li>
+                <li>Honest Occupancy Mode: แสดง "โอกาสว่างโดยประมาณ (~XX%)" ตามช่วงเวลาจริง (ไม่สุ่มหัวว่างปลอม)</li>
+                <li>ปุ่ม 1 คลิก "เช็กสดแอปค่าย" (PluZ/PEA/EleXA/Altervim) บนการ์ดสถานีและแผนที่เพื่อเช็กหัวว่างจริง 100%</li>
+                <li>Live Crowdsource รายงานหน้างานแบบมีเวลาจริง (เช่น 5 นาทีที่แล้ว) + แชร์เข้า LINE & ซิงค์คลาวด์ข้ามเครื่องได้</li>
+                <li>โหมดหนีคิวเทศกาล (30% Reserve + จองสล็อต ETA), Android Auto HUD และคู่มือฉุกเฉิน JAECOO 5 EV ออฟไลน์</li>
               </ul>
             </div>
 
@@ -715,7 +717,46 @@ export function SavedStationsTab({ stations, userLocation, onSelect, onNavigate,
             </div>
           </div>
 
-          {/* Card 2: Personal Data Backup & Restore */}
+          {/* Card 2: Optional Cross-Device Live Crowdsource Cloud Sync */}
+          <div className="p-4 sm:p-5 rounded-3xl bg-gradient-to-br from-[#10222f] to-[#0a121d] border border-emerald-500/35 space-y-2.5 shadow-xl">
+            <div>
+              <h3 className="text-sm font-extrabold text-white flex items-center gap-2">
+                <RefreshCw size={15} className="text-emerald-400" />
+                <span>ซิงค์รายงานสถานะหน้างานข้ามเครื่อง (กลุ่มเพื่อน EV)</span>
+              </h3>
+              <p className="text-[11px] text-slate-400 mt-0.5 leading-relaxed">
+                ไม่ต้องตั้งค่าก็ใช้งานบนเครื่องได้ทันที แต่หากมีลิงก์ Firebase Realtime Database ของกลุ่มเพื่อน EV สามารถวางลิงก์ด้านล่างเพื่อให้ทุกคนเห็นรายงาน "ตู้ว่าง/ตู้เต็ม" ข้ามเครื่องแบบสดๆ ได้ครับ
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="url"
+                value={crowdCloudUrlInput}
+                onChange={(e) => setCrowdCloudUrlInput(e.target.value)}
+                placeholder="https://your-ev-club-default-rtdb.asia-southeast1.firebasedatabase.app"
+                className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-[11px] font-mono text-slate-200 focus:outline-none focus:border-emerald-500"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  const saved = setCrowdCloudUrl(crowdCloudUrlInput);
+                  setCrowdCloudUrlInput(saved);
+                  if (saved) {
+                    await syncCrowdReportsFromCloud();
+                    setFeedbackMsg('เชื่อมต่อระบบซิงค์รายงานหน้างานข้ามเครื่องเรียบร้อยแล้ว');
+                  } else {
+                    setFeedbackMsg('ล้างลิงก์คลาวด์แล้ว (กลับไปใช้โหมดบันทึกบนเครื่อง)');
+                  }
+                  setTimeout(() => setFeedbackMsg(''), 3500);
+                }}
+                className="px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs whitespace-nowrap active:scale-95 transition"
+              >
+                บันทึก
+              </button>
+            </div>
+          </div>
+
+          {/* Card 3: Personal Data Backup & Restore */}
           <div className="p-4 sm:p-5 rounded-3xl bg-gradient-to-br from-[#131e30] to-[#0b111c] border border-slate-800 space-y-3 shadow-xl">
             <div>
               <h3 className="text-sm font-extrabold text-white flex items-center gap-2">

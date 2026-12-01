@@ -1,19 +1,32 @@
 import React from 'react';
 import {
-  ChevronRight,
   Navigation,
   Zap,
   MapPin,
   CheckCircle2,
   CalendarCheck,
-  AlertCircle
+  ExternalLink,
+  Radio
 } from 'lucide-react';
-import { getStationAccessInfo, STATION_QUICK_TAGS } from '../utils/stationStatus';
+import {
+  getStationAccessInfo,
+  STATION_QUICK_TAGS,
+  estimateStationFreeChance,
+  getProviderAppLink
+} from '../utils/stationStatus';
 
-export function StationCard({ station, quickTagIds = [], onSelect, onNavigate }) {
+export function StationCard({ station, quickTagIds = [], crowdVersion = 0, onSelect, onNavigate }) {
+  void crowdVersion;
   const access = getStationAccessInfo(station);
-  const isAvailable = access.availPlugs > 0;
-  const isAllEmpty = access.occupancyState === 'EMPTY_ALL_FREE';
+  const honest = estimateStationFreeChance(station);
+  const appLink = getProviderAppLink(station.provider, station.providerAppUrl);
+  const shortAppLabel = appLink.appName
+    .replace('EV Station ', '')
+    .replace(' Super Charge', '')
+    .replace(' Asia', '')
+    .replace(' Thailand', '')
+    .split(' / ')[0];
+
   const activeTags =
     Array.isArray(quickTagIds) && quickTagIds.length > 0
       ? STATION_QUICK_TAGS.filter((t) => quickTagIds.includes(t.id))
@@ -21,6 +34,25 @@ export function StationCard({ station, quickTagIds = [], onSelect, onNavigate })
 
   const effectiveKw = Math.min(130, station.powerKw || 120) * 0.62;
   const estChargeMin = Math.max(25, Math.round((33.5 / effectiveKw) * 60));
+
+  const isLiveVerified = Boolean(honest.liveReport);
+  const statusDotClass =
+    honest.tier === 'live_free' || honest.tier === 'high'
+      ? 'bg-emerald-400 shadow-[0_0_8px_#34d399] animate-pulse'
+      : honest.tier === 'live_full' || honest.tier === 'live_broken'
+      ? 'bg-rose-400'
+      : honest.tier === 'medium'
+      ? 'bg-cyan-400'
+      : 'bg-amber-400';
+
+  const statusTextClass =
+    honest.tier === 'live_free' || honest.tier === 'high'
+      ? 'text-emerald-300'
+      : honest.tier === 'live_full' || honest.tier === 'live_broken'
+      ? 'text-rose-300'
+      : honest.tier === 'medium'
+      ? 'text-cyan-300'
+      : 'text-amber-300';
 
   return (
     <div
@@ -63,49 +95,39 @@ export function StationCard({ station, quickTagIds = [], onSelect, onNavigate })
         </div>
       </div>
 
-      {/* Row 2: Single Clean Status & Pricing Strip (Scannable in 1 Second) */}
+      {/* Row 2: Honest Occupancy / Live Crowdsource Status & Pricing Strip */}
       <div className="p-3 rounded-2xl bg-slate-950/85 border border-slate-800/80 space-y-2">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
-            <span
-              className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${
-                isAllEmpty
-                  ? 'bg-emerald-400 shadow-[0_0_8px_#34d399] animate-pulse'
-                  : isAvailable
-                  ? 'bg-cyan-400 animate-pulse'
-                  : 'bg-amber-400'
-              }`}
-            />
-            <span
-              className={`font-extrabold text-xs truncate ${
-                isAllEmpty ? 'text-emerald-300' : isAvailable ? 'text-cyan-300' : 'text-amber-300'
-              }`}
-            >
-              {access.occupancyBadgeText}
+            {isLiveVerified ? (
+              <Radio size={13} className="text-emerald-400 animate-pulse flex-shrink-0" />
+            ) : (
+              <span className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${statusDotClass}`} />
+            )}
+            <span className={`font-extrabold text-xs truncate ${statusTextClass}`}>
+              {honest.badgeText}
             </span>
           </div>
 
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-500/15 border border-amber-500/35 text-amber-300 text-[11px] font-extrabold font-mono whitespace-nowrap flex-shrink-0">
             <Zap size={11} className="fill-amber-400 text-amber-400" />
-            <span>{station.powerKw || 120} kW</span>
+            <span>{station.powerKw || 120} kW ({station.totalPlugs || 2} หัว)</span>
           </span>
         </div>
 
         <div className="flex items-center justify-between gap-2 text-[11px] pt-1.5 border-t border-slate-800/70">
           <span
             className={`font-bold flex items-center gap-1 truncate ${
-              !isAvailable ? 'text-amber-300' : access.isPureWalkIn ? 'text-emerald-400' : 'text-cyan-300'
+              access.isPureWalkIn ? 'text-emerald-400' : 'text-cyan-300'
             }`}
           >
-            {!isAvailable ? (
-              <AlertCircle size={12} className="flex-shrink-0" />
-            ) : access.isPureWalkIn ? (
+            {access.isPureWalkIn ? (
               <CheckCircle2 size={12} className="flex-shrink-0" />
             ) : (
               <CalendarCheck size={12} className="flex-shrink-0" />
             )}
             <span className="truncate">
-              {!isAvailable ? 'ตู้เต็มชั่วคราว' : access.isPureWalkIn ? 'ไม่ต้องจอง (Walk-in)' : 'เข้าได้เลย / จองได้'}
+              {access.isPureWalkIn ? 'ไม่ต้องจอง (Walk-in)' : 'เข้าได้เลย / จองคิวได้'}
             </span>
           </span>
 
@@ -138,18 +160,19 @@ export function StationCard({ station, quickTagIds = [], onSelect, onNavigate })
         )}
       </div>
 
-      {/* Row 3: Clean 2-Button Footer */}
+      {/* Row 3: 1-Tap Check Live in Official Provider App + Navigate */}
       <div className="grid grid-cols-5 gap-2">
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            onSelect(station);
-          }}
-          className="col-span-2 min-h-[42px] py-2 px-3 rounded-xl bg-slate-800/90 hover:bg-slate-700 text-slate-200 font-bold text-xs border border-slate-700/70 flex items-center justify-center gap-1 whitespace-nowrap active:scale-95 transition"
+        <a
+          href={appLink.openUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={(e) => e.stopPropagation()}
+          title={`เปิดแอป ${appLink.appName} เพื่อเช็กหัวว่างสด 100%`}
+          className="col-span-2 min-h-[42px] py-2 px-2.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 font-extrabold text-xs border border-cyan-500/40 flex items-center justify-center gap-1 whitespace-nowrap truncate active:scale-95 transition"
         >
-          <span>รายละเอียด</span>
-          <ChevronRight size={14} />
-        </button>
+          <ExternalLink size={12} className="flex-shrink-0" />
+          <span className="truncate">เช็กสด {shortAppLabel}</span>
+        </a>
 
         <button
           onClick={(e) => {
