@@ -237,7 +237,7 @@ export async function reverseGeocodeThailand(lat, lng) {
   }
 }
 
-// Live OSRM Road Routing API (Calculates exact highway road distance & driving time in Thailand, supports optional mid-trip Waypoint)
+// Live OSRM Road Routing API (Calculates exact highway road distance, driving time, and GeoJSON polyline for Leaflet Route Map)
 export async function fetchRealDrivingRoute(originLat, originLng, destLat, destLng, waypoint = null) {
   if (!originLat || !originLng || !destLat || !destLng) return null;
   try {
@@ -245,7 +245,7 @@ export async function fetchRealDrivingRoute(originLat, originLng, destLat, destL
       waypoint?.lat && waypoint?.lng
         ? `${originLng},${originLat};${waypoint.lng},${waypoint.lat};${destLng},${destLat}`
         : `${originLng},${originLat};${destLng},${destLat}`;
-    const url = `https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=false`;
+    const url = `https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=simplified&geometries=geojson`;
     const res = await fetch(url);
     if (!res.ok) return null;
     const data = await res.json();
@@ -259,16 +259,121 @@ export async function fetchRealDrivingRoute(originLat, originLng, destLat, destL
             durationMin: Math.max(1, Math.round((leg.duration || 0) / 60))
           }))
         : [];
+      const geometryLatLngs = Array.isArray(route.geometry?.coordinates)
+        ? route.geometry.coordinates.map(([lng, lat]) => [lat, lng])
+        : [];
       return {
         distanceKm,
         durationMin,
-        legs
+        legs,
+        geometryLatLngs
       };
     }
     return null;
   } catch {
     return null;
   }
+}
+
+// Live OpenStreetMap Overpass EV Charger Scanner (Finds newly opened real-world EV chargers within 15 km radius)
+export async function scanNearbyOsmChargers(lat, lng, radiusMeters = 15000, existingStations = []) {
+  if (!lat || !lng) return [];
+  const query = `[out:json][timeout:12];(node["amenity"="charging_station"](around:${radiusMeters},${lat},${lng});way["amenity"="charging_station"](around:${radiusMeters},${lat},${lng}););out center 45;`;
+  const endpoints = [
+    'https://overpass-api.de/api/interpreter',
+    'https://overpass.kumi.systems/api/interpreter'
+  ];
+
+  let elements = [];
+  for (const endpoint of endpoints) {
+    try {
+      const res = await fetch(`${endpoint}?data=${encodeURIComponent(query)}`);
+      if (!res.ok) continue;
+      const data = await res.json();
+      if (Array.isArray(data?.elements)) {
+        elements = data.elements;
+        break;
+      }
+    } catch {
+      // try next mirror
+    }
+  }
+
+  if (elements.length === 0) return [];
+
+  const discovered = [];
+  for (const el of elements) {
+    const elLat = el.lat ?? el.center?.lat;
+    const elLng = el.lon ?? el.center?.lon;
+    if (elLat == null || elLng == null) continue;
+
+    // Deduplicate against our verified 119 stations (within 150m)
+    const tooClose = existingStations.some((st) => {
+      const d = calculateHaversineKm(elLat, elLng, st.coordinates?.lat, st.coordinates?.lng);
+      return d != null && d < 0.15;
+    });
+    if (tooClose) continue;
+
+    const tags = el.tags || {};
+    const rawOperator = tags.operator || tags.network || tags.brand || 'OSM EV CHARGER';
+    const rawName =
+      tags['name:th'] ||
+      tags.name ||
+      `${rawOperator} EV Charging Point`;
+
+    const outputStr =
+      tags['socket:type2_combo:output'] ||
+      tags['socket:chademo:output'] ||
+      tags['socket:type2:output'] ||
+      tags.output ||
+      '';
+    const kwMatch = String(outputStr).match(/(\d+(\.\d+)?)/);
+    const hasCcs2 = Boolean(tags['socket:type2_combo'] || tags['socket:ccs2']);
+    const powerKw = kwMatch ? Math.round(parseFloat(kwMatch[1])) : hasCcs2 ? 120 : 22;
+    const totalPlugs = Math.min(8, Math.max(2, Number(tags.capacity) || 2));
+    const distKm = Math.max(0.2, Math.round((calculateHaversineKm(lat, lng, elLat, elLng) || 1) * 1.25 * 10) / 10);
+
+    discovered.push({
+      id: `osm-ch-${el.type}-${el.id}`,
+      isOsmDiscovered: true,
+      province: tags['addr:province'] || tags['addr:city'] || 'สแกนสดจากแผนที่โลก (OSM)',
+      name: rawName,
+      googleMapsQuery: `${rawName} ${elLat.toFixed(5)},${elLng.toFixed(5)}`,
+      provider: String(rawOperator).toUpperCase().slice(0, 22),
+      providerTheme: {
+        bg: 'bg-sky-950/70',
+        text: 'text-sky-300',
+        border: 'border-sky-500/45',
+        accent: '#38bdf8'
+      },
+      power: `${powerKw} kW ${powerKw >= 40 ? 'DC' : 'AC'}`,
+      powerKw,
+      availablePlugs: totalPlugs,
+      totalPlugs,
+      waitingQueue: 0,
+      status: 'available',
+      distanceKm: distKm,
+      travelTime: `ประมาณ ${Math.max(2, Math.round(distKm * 1.1))} นาที`,
+      address: tags['addr:full'] || tags['addr:street'] || `พิกัดสแกนสด OSM (${elLat.toFixed(4)}, ${elLng.toFixed(4)})`,
+      coordinates: { lat: elLat, lng: elLng },
+      plugs: Array.from({ length: totalPlugs }, (_, i) => ({
+        id: i + 1,
+        type: powerKw >= 40 ? 'CCS2' : 'Type 2 AC',
+        power: `${powerKw} kW ${powerKw >= 40 ? 'DC' : 'AC'}`,
+        status: 'available',
+        car: null
+      })),
+      pricing: {
+        onPeak: '7.50 บาท/kWh',
+        offPeak: '4.70 บาท/kWh',
+        note: 'พบจุดชาร์จจริงจาก OpenStreetMap (กรุณาเช็กเรทและสถานะหน้าตู้อีกครั้ง)'
+      },
+      amenities: ['จุดชาร์จเปิดใหม่จากแผนที่โลก OSM'],
+      providerAppUrl: 'https://www.google.com/maps'
+    });
+  }
+
+  return discovered.sort((a, b) => (a.distanceKm ?? 999) - (b.distanceKm ?? 999)).slice(0, 30);
 }
 
 // Live Destination Weather via Open-Meteo API (100% Free, No API Key Required, Thailand Timezone)

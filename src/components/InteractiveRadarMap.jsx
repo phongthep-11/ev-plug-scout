@@ -14,9 +14,12 @@ import {
   ChevronLeft,
   ChevronRight,
   Crosshair,
-  Globe
+  Globe,
+  Radio,
+  Loader2
 } from 'lucide-react';
 import { getStationAccessInfo } from '../utils/stationStatus';
+import { scanNearbyOsmChargers } from '../services/placeSearchService';
 
 function getBrandHexColors(provider = '') {
   const p = provider.toUpperCase();
@@ -43,6 +46,9 @@ export function InteractiveRadarMap({
   const [zoomLevel, setZoomLevel] = useState(1);
   const [mapMode, setMapMode] = useState('street'); // Default to Real Interactive Leaflet Street Map!
   const [radarFilter, setRadarFilter] = useState('all'); // 'all' | 'empty' | 'walkin' | 'fast'
+  const [osmStations, setOsmStations] = useState([]);
+  const [isScanningOsm, setIsScanningOsm] = useState(false);
+  const [osmScanMessage, setOsmScanMessage] = useState('');
   const [isDaylight, setIsDaylight] = useState(() =>
     typeof document !== 'undefined' && document.documentElement.classList.contains('theme-daylight')
   );
@@ -66,15 +72,35 @@ export function InteractiveRadarMap({
     return () => observer.disconnect();
   }, []);
 
+  const combinedStations = useMemo(() => {
+    return [...stations, ...osmStations];
+  }, [stations, osmStations]);
+
   const filteredMapStations = useMemo(() => {
-    return stations.filter((st) => {
+    return combinedStations.filter((st) => {
       const access = getStationAccessInfo(st);
       if (radarFilter === 'empty' && access.occupancyState !== 'EMPTY_ALL_FREE') return false;
       if (radarFilter === 'walkin' && (!access.isPureWalkIn || st.availablePlugs <= 0)) return false;
       if (radarFilter === 'fast' && (st.powerKw || 120) < 120) return false;
       return true;
     });
-  }, [stations, radarFilter]);
+  }, [combinedStations, radarFilter]);
+
+  const handleScanOsmNearby = async () => {
+    setIsScanningOsm(true);
+    setOsmScanMessage('');
+    const found = await scanNearbyOsmChargers(centerLat, centerLng, 15000, stations);
+    setOsmStations(found);
+    setIsScanningOsm(false);
+    if (found.length > 0) {
+      setOsmScanMessage(`พบจุดชาร์จเปิดใหม่เพิ่ม ${found.length} แห่งในรัศมี 15 กม. (หมุดขอบสีฟ้า)`);
+      if (mapInstanceRef.current) {
+        mapInstanceRef.current.flyTo([centerLat, centerLng], 12, { duration: 0.6 });
+      }
+    } else {
+      setOsmScanMessage('ไม่พบจุดชาร์จเพิ่มเติมในรัศมี 15 กม. รอบพิกัดนี้ (ฐานข้อมูลหลักครอบคลุมครบแล้ว)');
+    }
+  };
 
   const activeStation = useMemo(() => {
     if (selectedPin && filteredMapStations.some((s) => s.id === selectedPin.id)) {
@@ -172,8 +198,11 @@ export function InteractiveRadarMap({
 
       const isSelected = activeStation?.id === st.id;
       const hasFree = (st.availablePlugs || 0) > 0;
-      const colors = getBrandHexColors(st.provider);
+      const colors = st.isOsmDiscovered
+        ? { bg: '#0284c7', border: '#e0f2fe', text: '#ffffff' }
+        : getBrandHexColors(st.provider);
       const dotColor = hasFree ? '#ffffff' : '#ef4444';
+      const labelText = st.isOsmDiscovered ? `OSM ${st.powerKw}kW` : `${st.powerKw || 120}kW`;
       const ringStyle = isSelected
         ? 'transform:scale(1.22);box-shadow:0 0 0 3px rgba(255,255,255,0.85),0 6px 16px rgba(0,0,0,0.65);'
         : 'box-shadow:0 2px 8px rgba(0,0,0,0.45);';
@@ -182,10 +211,10 @@ export function InteractiveRadarMap({
         className: 'ev-station-pin',
         html: `<div style="display:inline-flex;align-items:center;gap:4px;padding:3px 7px;border-radius:9999px;background:${colors.bg};color:${colors.text};border:2px solid ${colors.border};font-size:10px;font-weight:800;white-space:nowrap;font-family:monospace;${ringStyle}">
           <span style="width:6px;height:6px;border-radius:9999px;background:${dotColor};display:inline-block;"></span>
-          <span>${st.powerKw || 120}kW</span>
+          <span>${labelText}</span>
         </div>`,
-        iconSize: [64, 24],
-        iconAnchor: [32, 12]
+        iconSize: [74, 24],
+        iconAnchor: [37, 12]
       });
 
       const marker = L.marker([lat, lng], {
@@ -341,26 +370,50 @@ export function InteractiveRadarMap({
         )}
       </div>
 
-      {/* Row 2: Quick Map Pin Filters */}
-      <div className="grid grid-cols-4 gap-1.5 text-[11px]">
-        {[
-          { id: 'all', label: 'ทุกหมุด' },
-          { id: 'empty', label: 'โล่ง 100%' },
-          { id: 'walkin', label: 'ไม่ต้องจอง' },
-          { id: 'fast', label: '120kW+' }
-        ].map((f) => (
-          <button
-            key={f.id}
-            onClick={() => setRadarFilter(f.id)}
-            className={`py-1.5 px-2 rounded-xl font-extrabold border transition active:scale-95 whitespace-nowrap ${
-              radarFilter === f.id
-                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50'
-                : 'bg-slate-950/80 text-slate-400 border-slate-800 hover:text-white'
-            }`}
-          >
-            {f.label}
-          </button>
-        ))}
+      {/* Row 2: Quick Map Pin Filters + Live 15km OSM Scanner Button */}
+      <div className="space-y-2">
+        <div className="grid grid-cols-4 gap-1.5 text-[11px]">
+          {[
+            { id: 'all', label: 'ทุกหมุด' },
+            { id: 'empty', label: 'โล่ง 100%' },
+            { id: 'walkin', label: 'ไม่ต้องจอง' },
+            { id: 'fast', label: '120kW+' }
+          ].map((f) => (
+            <button
+              key={f.id}
+              onClick={() => setRadarFilter(f.id)}
+              className={`py-1.5 px-2 rounded-xl font-extrabold border transition active:scale-95 whitespace-nowrap ${
+                radarFilter === f.id
+                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50'
+                  : 'bg-slate-950/80 text-slate-400 border-slate-800 hover:text-white'
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          onClick={handleScanOsmNearby}
+          disabled={isScanningOsm}
+          className="w-full py-2 px-3 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-300 font-extrabold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition"
+        >
+          {isScanningOsm ? <Loader2 size={14} className="animate-spin" /> : <Radio size={14} />}
+          <span>
+            {isScanningOsm
+              ? 'กำลังสแกนจุดชาร์จเปิดใหม่จากแผนที่โลก OSM (รัศมี 15 กม.)...'
+              : osmStations.length > 0
+              ? `สแกนจุดชาร์จเปิดใหม่ซ้ำ (พบเพิ่มแล้ว ${osmStations.length} แห่งใน 15 กม.)`
+              : 'สแกนจุดชาร์จจริงรอบตัวเพิ่ม 15 กม. (จากแผนที่โลก OSM)'}
+          </span>
+        </button>
+
+        {osmScanMessage && (
+          <div className="px-3 py-1.5 rounded-xl bg-sky-950/60 border border-sky-500/35 text-sky-200 text-[11px] font-semibold text-center">
+            {osmScanMessage}
+          </div>
+        )}
       </div>
 
       {/* Interactive Live Leaflet Street Map OR Radar View */}

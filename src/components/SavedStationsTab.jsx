@@ -628,10 +628,10 @@ export function SavedStationsTab({ stations, userLocation, onSelect, onNavigate,
                 <span className="text-slate-400 font-semibold">{APP_BUILD_LABEL}</span>
               </div>
               <ul className="text-slate-300 space-y-0.5 list-disc list-inside text-[11px]">
-                <li>แผนที่ถนนจริงอินเทอร์แอกทีฟ (Leaflet) ปักหมุดครบ 119 สถานี ซูม-ลาก-สลับสีตามธีมได้</li>
-                <li>Live GPS Auto-Scout เตือนตู้ชาร์จว่างด้วยเสียงอัตโนมัติบนถนนจริงระยะ 2 กม.</li>
-                <li>ถ่ายรูปเสาที่จอดรถในห้างจากกล้อง S25 Ultra + จับเวลาจอดฟรีเตือนก่อนหมด 15 นาที</li>
-                <li>สมุดบันทึกประวัติเข้าศูนย์เช็กระยะ & สลับยาง พร้อมสรุปต้นทุนรวมทั้งปี</li>
+                <li>แผนที่วาดเส้นทางถนนจริง (Live OSRM Route Map) ในหน้าวางแผนทริป พร้อมปักหมุดจุดแวะชาร์จ</li>
+                <li>ปุ่มสแกนจุดชาร์จจริงเปิดใหม่ในรัศมี 15 กม. จากฐานข้อมูลแผนที่โลก (OSM Overpass)</li>
+                <li>แถบจับเวลาชาร์จลอยต่อเนื่องทุกหน้าจอ (Global Floating Timer) กันค่าปรับจอดแช่ Idle Fee</li>
+                <li>การ์ดสรุปรายงานความคุ้มค่า JAECOO 5 EV ประจำเดือน + ลดก๊าซ CO2 พร้อมปุ่มแชร์เข้า LINE</li>
               </ul>
             </div>
 

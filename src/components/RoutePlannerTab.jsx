@@ -1,8 +1,6 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useRef, lazy, Suspense } from 'react';
 import {
   Route,
-  MapPin,
-  Zap,
   Navigation,
   ChevronDown,
   ChevronUp,
@@ -38,6 +36,10 @@ import {
   fetchRealDrivingRoute,
   fetchDestinationWeather
 } from '../services/placeSearchService';
+
+const RouteLeafletMap = lazy(() =>
+  import('./RouteLeafletMap').then((m) => ({ default: m.RouteLeafletMap }))
+);
 
 const DEFAULT_SAVED_TRIPS = [
   {
@@ -1044,6 +1046,24 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
           </button>
         </div>
       </div>
+
+      {/* LIVE INTERACTIVE OSRM ROUTE MAP */}
+      <Suspense
+        fallback={
+          <div className="h-[220px] rounded-3xl bg-[#121826] border border-slate-800 flex items-center justify-center text-xs text-slate-400">
+            กำลังโหลดแผนที่เส้นทางถนนจริง...
+          </div>
+        }
+      >
+        <RouteLeafletMap
+          origin={resolvedOrigin}
+          waypoint={hasWaypoint && waypointPlace?.lat ? waypointPlace : null}
+          destination={resolvedDest}
+          routePolyline={realRoadRoute?.geometryLatLngs || []}
+          stops={routeCalculation.smartStops}
+          onSelectStop={onSelect}
+        />
+      </Suspense>
 
       {/* CURATED CHARGING STOPS ALONG ROUTE */}
       <div className="space-y-3">

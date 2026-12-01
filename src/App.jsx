@@ -21,7 +21,9 @@ import {
   ArrowLeftRight,
   ChevronDown,
   ChevronUp,
-  Mic
+  Mic,
+  Timer,
+  Square
 } from 'lucide-react';
 import { INITIAL_STATIONS, ROUTES, ALL_STATIONS, ALL_STATIONS_FLAT, MY_CAR_DATA } from './data/stations';
 import { speechService } from './services/speechService';
@@ -233,6 +235,105 @@ export function App() {
       speechService.speak(`บันทึกข้อมูลรถ ${updatedCar.model} แบตเตอรี่ ${updatedBattery} เปอร์เซ็นต์แล้วครับ`);
     }
   };
+
+  // Global Floating Charging Timer (Idle Fee Protection persisted across all tabs & reloads)
+  const [chargingTimerEndsAt, setChargingTimerEndsAt] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem('ev_plug_scout_charge_timer_end') || '0');
+      return saved > Date.now() ? saved : 0;
+    } catch {
+      return 0;
+    }
+  });
+  const [chargingTimerTargetPct, setChargingTimerTargetPct] = useState(() => {
+    try {
+      return Number(localStorage.getItem('ev_plug_scout_charge_timer_target') || '80');
+    } catch {
+      return 80;
+    }
+  });
+  const [chargingTimerRemainSec, setChargingTimerRemainSec] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem('ev_plug_scout_charge_timer_end') || '0');
+      return saved > Date.now() ? Math.max(0, Math.ceil((saved - Date.now()) / 1000)) : 0;
+    } catch {
+      return 0;
+    }
+  });
+  const [chargingTimerBanner, setChargingTimerBanner] = useState('');
+  const chargingWarned5Ref = useRef(false);
+
+  const chargingTimerRunning = chargingTimerEndsAt > 0 && chargingTimerRemainSec > 0;
+
+  const handleStartChargingTimer = (minutes, targetPct = 80) => {
+    const mins = Math.max(1, Number(minutes) || 25);
+    const endsAt = Date.now() + mins * 60000;
+    chargingWarned5Ref.current = false;
+    setChargingTimerEndsAt(endsAt);
+    setChargingTimerTargetPct(targetPct);
+    setChargingTimerRemainSec(mins * 60);
+    setChargingTimerBanner(
+      `กำลังจับเวลาชาร์จ ${mins} นาที (ถึง ${targetPct}%) ระบบจะส่งเสียงเตือนเมื่อเหลือ 5 นาที และเมื่อชาร์จเต็ม`
+    );
+    try {
+      localStorage.setItem('ev_plug_scout_charge_timer_end', String(endsAt));
+      localStorage.setItem('ev_plug_scout_charge_timer_target', String(targetPct));
+    } catch {}
+    soundEffects.playListening();
+    if (voiceEnabled) {
+      speechService.speak(`เริ่มจับเวลาชาร์จ ${mins} นาที ระบบจะส่งเสียงเตือนพี่นิคเมื่อใกล้ครบเวลาครับ`);
+    }
+  };
+
+  const handleStopChargingTimer = () => {
+    setChargingTimerEndsAt(0);
+    setChargingTimerRemainSec(0);
+    chargingWarned5Ref.current = false;
+    setChargingTimerBanner('หยุดการจับเวลาชาร์จแล้ว');
+    try {
+      localStorage.removeItem('ev_plug_scout_charge_timer_end');
+    } catch {}
+  };
+
+  useEffect(() => {
+    if (!chargingTimerEndsAt) return;
+    const id = setInterval(() => {
+      const rem = Math.max(0, Math.ceil((chargingTimerEndsAt - Date.now()) / 1000));
+      setChargingTimerRemainSec(rem);
+      if (rem <= 300 && rem > 0 && !chargingWarned5Ref.current) {
+        chargingWarned5Ref.current = true;
+        soundEffects.playAlert();
+        if (voiceEnabled) {
+          speechService.speak(
+            `อีก 5 นาทีจะชาร์จครบ ${chargingTimerTargetPct} เปอร์เซ็นต์แล้วครับพี่นิค เตรียมตัวเดินไปที่รถได้เลยครับ`
+          );
+        }
+        setChargingTimerBanner(
+          `เหลือเวลาอีกไม่ถึง 5 นาที เตรียมตัวเดินไปถอดสายชาร์จ (เป้าหมาย ${chargingTimerTargetPct}%)`
+        );
+      }
+      if (rem <= 0) {
+        setChargingTimerEndsAt(0);
+        try {
+          localStorage.removeItem('ev_plug_scout_charge_timer_end');
+        } catch {}
+        soundEffects.playAlert();
+        if (voiceEnabled) {
+          speechService.speak(
+            `แจ้งเตือนครับพี่นิค รถ ${carData?.model || 'JAECOO 5'} ชาร์จแบตเตอรี่ครบ ${chargingTimerTargetPct} เปอร์เซ็นต์แล้ว กรุณาถอดสายชาร์จเพื่อป้องกันค่าปรับจอดแช่ครับ`
+          );
+        }
+        setChargingTimerBanner(
+          `ชาร์จครบ ${chargingTimerTargetPct}% แล้ว กรุณาถอดสายชาร์จเพื่อป้องกันค่าปรับจอดแช่ (Idle Fee)`
+        );
+        setBatteryPct(chargingTimerTargetPct);
+        try {
+          localStorage.setItem('ev_plug_scout_battery_pct', String(chargingTimerTargetPct));
+        } catch {}
+      }
+    }, 1000);
+    return () => clearInterval(id);
+  }, [chargingTimerEndsAt, chargingTimerTargetPct, voiceEnabled, carData?.model]);
 
   // Recalculate distances for any station list based on coordinates
   const calculateStationDistances = (targetList, coords) => {
@@ -602,6 +703,51 @@ export function App() {
 
       {/* Main Content Area */}
       <main className="flex-1 max-w-xl w-full mx-auto px-4 py-4 pb-28">
+        {/* Global Floating Charging Timer Bar (Visible on every tab to prevent Idle Fees) */}
+        {chargingTimerRunning && (
+          <div className="mb-3.5 px-3.5 py-2.5 rounded-2xl bg-gradient-to-r from-amber-950/90 via-slate-900/95 to-amber-950/85 border border-amber-400/55 shadow-[0_0_20px_rgba(251,191,36,0.2)] flex items-center justify-between gap-2 text-xs animate-fade-in">
+            <button
+              type="button"
+              onClick={() => setActiveTab('calc')}
+              className="flex items-center gap-2.5 min-w-0 text-left flex-1"
+            >
+              <div className="w-8 h-8 rounded-xl bg-amber-400/20 border border-amber-400/40 flex items-center justify-center text-amber-300 flex-shrink-0">
+                <Timer size={16} className="animate-pulse" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-[10px] font-bold text-amber-300 flex items-center gap-1.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping flex-shrink-0" />
+                  <span className="truncate">กำลังชาร์จถึง {chargingTimerTargetPct}% (กันค่าปรับจอดแช่)</span>
+                </div>
+                <div className="font-mono font-extrabold text-sm text-white">
+                  เหลือ {String(Math.floor(chargingTimerRemainSec / 60)).padStart(2, '0')}:
+                  {String(chargingTimerRemainSec % 60).padStart(2, '0')} นาที
+                </div>
+              </div>
+            </button>
+
+            <div className="flex items-center gap-1.5 flex-shrink-0">
+              {activeTab !== 'calc' && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('calc')}
+                  className="px-2.5 py-1.5 rounded-xl bg-amber-400 text-slate-950 font-extrabold text-[11px] active:scale-95 transition"
+                >
+                  ดูเวลา
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleStopChargingTimer}
+                title="หยุดจับเวลาชาร์จ"
+                className="p-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 active:scale-95 transition"
+              >
+                <Square size={12} className="fill-rose-300" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Drive Simulation Bar (if activated) */}
         <DriveSimulatorBar
           isActive={isSimulating}
@@ -1284,6 +1430,14 @@ export function App() {
               car={carData}
               batteryPct={batteryPct}
               onSaveCarSettings={handleSaveCarSettings}
+              globalTimer={{
+                running: chargingTimerRunning,
+                remainingSec: chargingTimerRemainSec,
+                targetPct: chargingTimerTargetPct,
+                banner: chargingTimerBanner,
+                onStart: handleStartChargingTimer,
+                onStop: handleStopChargingTimer
+              }}
             />
           </Suspense>
         )}

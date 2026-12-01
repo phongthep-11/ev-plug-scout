@@ -18,11 +18,14 @@ import {
   Building2,
   Award,
   Download,
-  BarChart3
+  BarChart3,
+  Share2,
+  Leaf
 } from 'lucide-react';
 import { speechService } from '../services/speechService';
 import { soundEffects } from '../services/soundEffects';
 import { getOffPeakCountdownInfo } from '../utils/stationStatus';
+import { shareTextOrCopy } from '../utils/shareUtils';
 
 const INITIAL_CHARGE_LOGS = [
   {
@@ -43,7 +46,7 @@ const INITIAL_CHARGE_LOGS = [
   }
 ];
 
-export function ChargingCalculatorTab({ car, batteryPct, onSaveCarSettings }) {
+export function ChargingCalculatorTab({ car, batteryPct, onSaveCarSettings, globalTimer }) {
   const [activeSubMenu, setActiveSubMenu] = useState('tou'); // 'tou' | 'log' | 'promo'
   const [targetChargePct, setTargetChargePct] = useState(80);
   const [selectedChargerKw, setSelectedChargerKw] = useState(130);
@@ -52,10 +55,8 @@ export function ChargingCalculatorTab({ car, batteryPct, onSaveCarSettings }) {
   const [nowClockMs, setNowClockMs] = useState(() => Date.now());
   const [feedbackMsg, setFeedbackMsg] = useState('');
 
-  // Smart Charging Countdown Timer
-  const [timerRunning, setTimerRunning] = useState(false);
-  const [timerRemainingSec, setTimerRemainingSec] = useState(25 * 60);
-  const [timerStatusBanner, setTimerStatusBanner] = useState('');
+  // Local banner override for test voice button (timer itself lives globally in App.jsx)
+  const [localTimerBanner, setLocalTimerBanner] = useState('');
 
   // Expense Logs
   const [chargeLogs, setChargeLogs] = useState(() => {
@@ -127,46 +128,24 @@ export function ChargingCalculatorTab({ car, batteryPct, onSaveCarSettings }) {
     };
   })();
 
-  useEffect(() => {
-    if (!timerRunning) return;
-    const interval = setInterval(() => {
-      setTimerRemainingSec((prev) => {
-        if (prev <= 1) {
-          clearInterval(interval);
-          setTimerRunning(false);
-          soundEffects.playAlert();
-          speechService.speak(
-            `แจ้งเตือนครับพี่นิค รถ ${car?.model || 'JAECOO 5'} ชาร์จแบตเตอรี่ครบ ${targetChargePct} เปอร์เซ็นต์แล้ว กรุณาถอดสายชาร์จเพื่อป้องกันค่าปรับจอดแช่ครับ`
-          );
-          setTimerStatusBanner(`ชาร์จครบ ${targetChargePct}% แล้ว กรุณาถอดสายชาร์จเพื่อป้องกันค่าปรับจอดแช่ (Idle Fee)`);
-          if (onSaveCarSettings) onSaveCarSettings(car, targetChargePct);
-          return 0;
-        }
-        if (prev === 300) {
-          soundEffects.playAlert();
-          speechService.speak(
-            `อีก 5 นาทีจะชาร์จครบ ${targetChargePct} เปอร์เซ็นต์แล้วครับพี่นิค เตรียมตัวเดินไปที่รถได้เลยครับ`
-          );
-          setTimerStatusBanner('เหลือเวลาอีก 5 นาที เตรียมตัวเดินไปถอดสายชาร์จ');
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [timerRunning, car, targetChargePct, onSaveCarSettings]);
+  const timerRunning = Boolean(globalTimer?.running);
+  const timerRemainingSec = timerRunning
+    ? globalTimer.remainingSec
+    : Math.max(5, chargeMinutes || 25) * 60;
+  const timerStatusBanner = localTimerBanner || globalTimer?.banner || '';
 
   const handleStartTimer = (minutes) => {
-    const mins = Math.max(1, minutes || 25);
-    setTimerRemainingSec(mins * 60);
-    setTimerRunning(true);
-    setTimerStatusBanner(`กำลังจับเวลาชาร์จ ${mins} นาที ระบบจะส่งเสียงเตือนเมื่อเหลือ 5 นาที และเมื่อชาร์จเต็ม`);
-    soundEffects.playListening();
-    speechService.speak(`เริ่มจับเวลาชาร์จ ${mins} นาที ระบบจะส่งเสียงเตือนพี่นิคเมื่อใกล้ครบเวลาครับ`);
+    setLocalTimerBanner('');
+    if (globalTimer?.onStart) {
+      globalTimer.onStart(minutes, targetChargePct);
+    }
   };
 
   const handleStopTimer = () => {
-    setTimerRunning(false);
-    setTimerStatusBanner('หยุดการจับเวลาชาร์จแล้ว');
+    setLocalTimerBanner('');
+    if (globalTimer?.onStop) {
+      globalTimer.onStop();
+    }
   };
 
   const handleTestVoiceIdleAlert = () => {
@@ -174,7 +153,7 @@ export function ChargingCalculatorTab({ car, batteryPct, onSaveCarSettings }) {
     speechService.speak(
       `ทดสอบเสียงแจ้งเตือนครับพี่นิค ขณะนี้รถ JAECOO 5 ชาร์จครบ ${targetChargePct} เปอร์เซ็นต์แล้ว กรุณาถอดสายชาร์จเพื่อป้องกันค่าปรับจอดแช่ นาทีละ 2 บาทครับ`
     );
-    setTimerStatusBanner('ทดสอบเสียงพูดแจ้งเตือนถอดสายชาร์จเรียบร้อยแล้ว');
+    setLocalTimerBanner('ทดสอบเสียงพูดแจ้งเตือนถอดสายชาร์จเรียบร้อยแล้ว');
   };
 
   const handleAddChargeLog = (kwh, costBaht, stationLabel, rateLabel) => {
@@ -216,6 +195,31 @@ export function ChargingCalculatorTab({ car, batteryPct, onSaveCarSettings }) {
   const equivalentGasolineBaht = Math.round(totalDrivenKmFromLogs * 3.0);
   const totalSavedVsGasBaht = Math.max(0, equivalentGasolineBaht - totalLoggedBaht);
   const evCostBarPct = equivalentGasolineBaht > 0 ? Math.min(100, Math.max(8, Math.round((totalLoggedBaht / equivalentGasolineBaht) * 100))) : 25;
+  const avgBahtPerKm = totalDrivenKmFromLogs > 0 ? (totalLoggedBaht / totalDrivenKmFromLogs).toFixed(2) : '0.75';
+  const co2SavedKg = Math.round(totalDrivenKmFromLogs * 0.165 * 10) / 10;
+  const treesEquivalent = Math.max(1, Math.round(co2SavedKg / 21));
+  const currentMonthLabel = new Date().toLocaleDateString('th-TH', { month: 'long', year: 'numeric' });
+
+  const handleShareMonthlyReport = async () => {
+    const reportText = [
+      `รายงานความคุ้มค่า ${car?.model || 'JAECOO 5 EV'} ประจำเดือน ${currentMonthLabel}`,
+      `ระยะทางวิ่งสะสมจากยอดชาร์จ: ${totalDrivenKmFromLogs.toLocaleString()} กม. (${totalLoggedKwh} kWh)`,
+      `ค่าไฟจริงรวม: ${totalLoggedBaht.toLocaleString()} บาท (เฉลี่ยเพียง ${avgBahtPerKm} บาท/กม.)`,
+      `เทียบค่าน้ำมันรถ SUV (3.00 บ./กม.): ${equivalentGasolineBaht.toLocaleString()} บาท`,
+      `ประหยัดเงินสุทธิ: +${totalSavedVsGasBaht.toLocaleString()} บาท`,
+      `ช่วยลดก๊าซ CO2 ได้ ${co2SavedKg} กก. (เทียบเท่าปลูกต้นไม้ ${treesEquivalent} ต้น)`,
+      `บันทึกโดยแอป EV Plug Scout`
+    ].join('\n');
+
+    const res = await shareTextOrCopy({
+      title: `รายงานความคุ้มค่า ${car?.model || 'JAECOO 5 EV'}`,
+      text: reportText
+    });
+    if (res.message) {
+      setFeedbackMsg(res.message);
+      setTimeout(() => setFeedbackMsg(''), 3500);
+    }
+  };
 
   // Group expenses by charging network / home for breakdown chart
   const networkBreakdown = Object.values(
@@ -547,7 +551,7 @@ export function ChargingCalculatorTab({ car, batteryPct, onSaveCarSettings }) {
                   <span>นาฬิกาจับเวลาชาร์จ (ป้องกันค่าปรับจอดแช่ Idle Fee)</span>
                 </h3>
                 <p className="text-[11px] text-slate-400 mt-0.5">
-                  แจ้งเตือนด้วยเสียงพูดภาษาไทยเมื่อเหลือเวลา 5 นาที และเมื่อชาร์จครบตามกำหนด
+                  นับเวลาต่อเนื่องลอยอยู่ทุกหน้าจอแม้สลับไปดูแผนที่ พร้อมเสียงพูดเตือนเมื่อเหลือ 5 นาที และเมื่อชาร์จเต็ม
                 </p>
               </div>
               <span className="px-2.5 py-1 rounded-xl bg-amber-500/15 border border-amber-500/35 text-amber-300 text-[10px] font-bold whitespace-nowrap">
@@ -633,8 +637,58 @@ export function ChargingCalculatorTab({ car, batteryPct, onSaveCarSettings }) {
             </div>
             <span className="px-2.5 py-1 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[10px] font-extrabold flex items-center gap-1 whitespace-nowrap">
               <TrendingDown size={12} />
-              <span>เฉลี่ย 0.75 บ./กม.</span>
+              <span>เฉลี่ย {avgBahtPerKm} บ./กม.</span>
             </span>
+          </div>
+
+          {/* Monthly JAECOO 5 EV Savings & CO2 Report Card + 1-Tap Share to LINE */}
+          <div className="p-4 rounded-2xl bg-gradient-to-br from-emerald-950/75 via-[#0c1d28] to-slate-950 border border-emerald-500/45 space-y-3 shadow-lg">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <span className="text-[10px] font-extrabold text-emerald-400 uppercase tracking-wider block">
+                  EV ECO REPORT • {currentMonthLabel}
+                </span>
+                <h4 className="text-sm font-extrabold text-white mt-0.5">
+                  รายงานความคุ้มค่า {car?.model || 'JAECOO 5 EV'}
+                </h4>
+              </div>
+              <span className="px-2 py-1 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-extrabold flex items-center gap-1 whitespace-nowrap">
+                <Leaf size={12} />
+                <span>ลด CO2 {co2SavedKg} กก.</span>
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+              <div className="p-2.5 rounded-xl bg-slate-950/85 border border-slate-800">
+                <span className="text-[10px] text-slate-400 block">ระยะทางวิ่งจริง</span>
+                <span className="text-sm font-extrabold text-white font-mono">
+                  {totalDrivenKmFromLogs.toLocaleString()} กม.
+                </span>
+              </div>
+              <div className="p-2.5 rounded-xl bg-slate-950/85 border border-slate-800">
+                <span className="text-[10px] text-slate-400 block">ต้นทุนค่าไฟจริง</span>
+                <span className="text-sm font-extrabold text-cyan-300 font-mono">{avgBahtPerKm} บ./กม.</span>
+              </div>
+              <div className="p-2.5 rounded-xl bg-emerald-950/60 border border-emerald-500/40">
+                <span className="text-[10px] text-emerald-300 block">ประหยัดค่าน้ำมัน</span>
+                <span className="text-sm font-extrabold text-emerald-300 font-mono">
+                  +{totalSavedVsGasBaht.toLocaleString()} บ.
+                </span>
+              </div>
+              <div className="p-2.5 rounded-xl bg-teal-950/50 border border-teal-500/40">
+                <span className="text-[10px] text-teal-300 block">เทียบปลูกต้นไม้</span>
+                <span className="text-sm font-extrabold text-teal-300 font-mono">{treesEquivalent} ต้น</span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleShareMonthlyReport}
+              className="w-full min-h-[42px] py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs flex items-center justify-center gap-2 shadow active:scale-95 transition"
+            >
+              <Share2 size={14} className="stroke-[2.4]" />
+              <span>แชร์รายงานความคุ้มค่าเข้า LINE / โซเชียล</span>
+            </button>
           </div>
 
           <div className="grid grid-cols-3 gap-2 text-center">
