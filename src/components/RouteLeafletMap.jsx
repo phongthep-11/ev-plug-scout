@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Maximize2, Minimize2, Map } from 'lucide-react';
+import { Maximize2, Minimize2, Map, Layers } from 'lucide-react';
 
 export function RouteLeafletMap({
   origin,
@@ -12,9 +12,11 @@ export function RouteLeafletMap({
   onSelectStop
 }) {
   const [isExpanded, setIsExpanded] = useState(false);
+  const [tileStyle, setTileStyle] = useState('street'); // 'street' | 'satellite'
 
   const containerRef = useRef(null);
   const mapRef = useRef(null);
+  const tileGroupRef = useRef(null);
   const overlayLayerRef = useRef(null);
 
   useEffect(() => {
@@ -26,14 +28,10 @@ export function RouteLeafletMap({
       attributionControl: false
     });
 
-    // Free Esri World Street Map (No API Key Required, Thai + English highways, auto dark/light via CSS)
-    L.tileLayer(
-      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
-      { maxNativeZoom: 18, maxZoom: 19 }
-    ).addTo(map);
-
+    const tileGroup = L.layerGroup().addTo(map);
     const overlay = L.layerGroup().addTo(map);
     mapRef.current = map;
+    tileGroupRef.current = tileGroup;
     overlayLayerRef.current = overlay;
 
     setTimeout(() => {
@@ -45,9 +43,40 @@ export function RouteLeafletMap({
     return () => {
       map.remove();
       mapRef.current = null;
+      tileGroupRef.current = null;
       overlayLayerRef.current = null;
     };
   }, []);
+
+  // Switch between Free Esri Street Map & Real Satellite Hybrid View (No API Key)
+  useEffect(() => {
+    const map = mapRef.current;
+    const tileGroup = tileGroupRef.current;
+    if (!map || !tileGroup) return;
+
+    tileGroup.clearLayers();
+    map.getContainer().classList.toggle('ev-map-satellite', tileStyle === 'satellite');
+
+    if (tileStyle === 'satellite') {
+      L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        { maxNativeZoom: 18, maxZoom: 19 }
+      ).addTo(tileGroup);
+      L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',
+        { maxNativeZoom: 18, maxZoom: 19, opacity: 0.85 }
+      ).addTo(tileGroup);
+      L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+        { maxNativeZoom: 18, maxZoom: 19, opacity: 0.9 }
+      ).addTo(tileGroup);
+    } else {
+      L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+        { maxNativeZoom: 18, maxZoom: 19 }
+      ).addTo(tileGroup);
+    }
+  }, [tileStyle]);
 
   // Refresh map size when expanded/collapsed
   useEffect(() => {
@@ -180,14 +209,28 @@ export function RouteLeafletMap({
           <Map size={14} className="text-emerald-400" />
           <span>แผนที่เส้นทางถนนจริง ({routePolyline.length > 0 ? 'OSRM' : 'กำลังวาดเส้นทาง...'})</span>
         </span>
-        <button
-          type="button"
-          onClick={() => setIsExpanded(!isExpanded)}
-          className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-emerald-300 text-[10px] font-bold flex items-center gap-1"
-        >
-          {isExpanded ? <Minimize2 size={11} /> : <Maximize2 size={11} />}
-          <span>{isExpanded ? 'ย่อแผนที่' : 'ขยายใหญ่'}</span>
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setTileStyle((prev) => (prev === 'street' ? 'satellite' : 'street'))}
+            className={`px-2 py-1 rounded-lg border text-[10px] font-extrabold flex items-center gap-1 transition active:scale-95 ${
+              tileStyle === 'satellite'
+                ? 'bg-cyan-500 text-slate-950 border-cyan-400'
+                : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-cyan-300'
+            }`}
+          >
+            <Layers size={11} />
+            <span>{tileStyle === 'satellite' ? 'แผนที่ถนน' : 'ดาวเทียม'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsExpanded(!isExpanded)}
+            className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-emerald-300 text-[10px] font-bold flex items-center gap-1"
+          >
+            {isExpanded ? <Minimize2 size={11} /> : <Maximize2 size={11} />}
+            <span>{isExpanded ? 'ย่อแผนที่' : 'ขยายใหญ่'}</span>
+          </button>
+        </div>
       </div>
 
       <div

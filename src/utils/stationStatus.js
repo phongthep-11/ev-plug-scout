@@ -1,7 +1,7 @@
 // Smart Occupancy, Booking Policy & Real-Time Tariff Analyzer for Thai EV Charging Networks
 
-export const APP_VERSION = 'v3.2.1';
-export const APP_BUILD_LABEL = 'AI Co-Pilot เสียงไทยคมชัด (ไม่แจ้งซ้ำ) • 119+ สถานี';
+export const APP_VERSION = 'v3.3.0';
+export const APP_BUILD_LABEL = 'SOS แบตต่ำ • ดาวเทียมจริง • แท็กตู้ & TOU ROI';
 
 const WALK_IN_PURE_PROVIDERS = [
   'PEA VOLTA',
@@ -390,4 +390,53 @@ export function buildAiCoPilotCcs2Message(station, customDistKm = null) {
     shortTitle: `ข้างหน้า${distText}หัวชาร์จ CCS2 เต็มทุกช่อง`,
     shortSub: `${station.name} • แนะนำขับเลยไปสถานีถัดไป`
   };
+}
+
+// 1-Tap Personal Station Experience Quick Tags (stored in localStorage)
+export const STATION_QUICK_TAGS = [
+  { id: 'fast_real', label: 'ไฟแรงเต็มสปีด', tone: 'emerald' },
+  { id: 'roofed_good', label: 'หลังคาดีกันฝน', tone: 'cyan' },
+  { id: 'easy_park', label: 'ถอยจอดง่าย', tone: 'emerald' },
+  { id: 'good_cafe', label: 'กาแฟ/ห้องน้ำดี', tone: 'cyan' },
+  { id: 'busy_evening', label: 'คิวยาวช่วงเย็น', tone: 'amber' },
+  { id: 'short_cable', label: 'สายสั้นต้องจอดชิด', tone: 'amber' },
+  { id: 'charger_trips', label: 'ตู้ชอบตัด/ช้า', tone: 'rose' }
+];
+
+const STATION_TAGS_KEY = 'ev_plug_scout_station_tags';
+
+export function getStationTagsMap() {
+  try {
+    const raw = localStorage.getItem(STATION_TAGS_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function getStationTags(stationId) {
+  if (!stationId) return [];
+  const map = getStationTagsMap();
+  const ids = Array.isArray(map[stationId]) ? map[stationId] : [];
+  return STATION_QUICK_TAGS.filter((t) => ids.includes(t.id));
+}
+
+export function toggleStationTag(stationId, tagId) {
+  if (!stationId || !tagId) return [];
+  const map = getStationTagsMap();
+  const current = Array.isArray(map[stationId]) ? map[stationId] : [];
+  const next = current.includes(tagId) ? current.filter((x) => x !== tagId) : [...current, tagId];
+  if (next.length > 0) {
+    map[stationId] = next;
+  } else {
+    delete map[stationId];
+  }
+  try {
+    localStorage.setItem(STATION_TAGS_KEY, JSON.stringify(map));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('ev-station-tags-updated'));
+    }
+  } catch {}
+  return next;
 }

@@ -212,7 +212,8 @@ export function SavedStationsTab({ stations, userLocation, onSelect, onNavigate,
         lfpCalDate: localStorage.getItem('ev_plug_scout_lfp_cal_date') || '',
         carDocs: JSON.parse(localStorage.getItem('ev_plug_scout_car_docs') || '{}'),
         savedTrips: JSON.parse(localStorage.getItem('ev_plug_scout_saved_trips') || '[]'),
-        serviceLogs: JSON.parse(localStorage.getItem('ev_plug_scout_service_logs') || '[]')
+        serviceLogs: JSON.parse(localStorage.getItem('ev_plug_scout_service_logs') || '[]'),
+        stationTags: JSON.parse(localStorage.getItem('ev_plug_scout_station_tags') || '{}')
       };
       const jsonStr = JSON.stringify(payload);
       setBackupCodeText(jsonStr);
@@ -260,6 +261,10 @@ export function SavedStationsTab({ stations, userLocation, onSelect, onNavigate,
       }
       if (Array.isArray(parsed.serviceLogs)) {
         localStorage.setItem('ev_plug_scout_service_logs', JSON.stringify(parsed.serviceLogs));
+      }
+      if (parsed.stationTags && typeof parsed.stationTags === 'object') {
+        localStorage.setItem('ev_plug_scout_station_tags', JSON.stringify(parsed.stationTags));
+        window.dispatchEvent(new Event('ev-station-tags-updated'));
       }
       setFeedbackMsg('กู้คืนข้อมูลสถานีโปรด สมุดค่าไฟ และจุดจอดรถเรียบร้อยแล้ว');
       setTimeout(() => setFeedbackMsg(''), 3500);
@@ -628,10 +633,10 @@ export function SavedStationsTab({ stations, userLocation, onSelect, onNavigate,
                 <span className="text-slate-400 font-semibold">{APP_BUILD_LABEL}</span>
               </div>
               <ul className="text-slate-300 space-y-0.5 list-disc list-inside text-[11px]">
-                <li>ระบบเสียงพูดภาษาไทย 3 ชั้น (Native Android TTS + Audio Stream + Web TTS) ดังชัดบน S25 Ultra</li>
-                <li>AI Co-Pilot เตือนเฉพาะตอนรถกำลังวิ่งจริง (เว้น 90 วินาที/ครั้ง) ไม่เด้งรบกวนตอนจอดนิ่ง</li>
-                <li>แผนที่ถนนจริงและแผนที่เส้นทาง OSRM ใช้ Esri World Street Map ฟรี 100% (No API Key)</li>
-                <li>สแกนจุดชาร์จ OSM 15 กม., แถบจับเวลาชาร์จลอยทุกหน้า และรายงานความคุ้มค่า CO2 แชร์เข้า LINE</li>
+                <li>โหมดฉุกเฉิน SOS แบตใกล้หมด คัดตู้ DC CCS2 ว่างที่วิ่งถึงแน่นอน + AI นำทางเสียงและสายด่วน 24 ชม.</li>
+                <li>ปุ่มสลับภาพถ่ายแผนที่ดาวเทียมจริง (Esri World Imagery ฟรี 100%) ทั้งแผนที่หลักและแผนที่เส้นทาง</li>
+                <li>แท็กประสบการณ์จริงประจำตู้ 1 คลิก (ไฟแรง/มีหลังคา/คิวยาว) โชว์เด่นบนการ์ดหน้าแรกและแผนที่</li>
+                <li>เครื่องคำนวณคุ้มทุนไฟบ้าน TOU / Wallbox พร้อมไกด์ตั้งเวลาชาร์จ 22:00 น. บนจอกลาง JAECOO 5 EV</li>
               </ul>
             </div>
 

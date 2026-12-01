@@ -26,7 +26,13 @@ import {
 } from 'lucide-react';
 import { speechService } from '../services/speechService';
 import { soundEffects } from '../services/soundEffects';
-import { getStationAccessInfo, getProviderAppLink } from '../utils/stationStatus';
+import {
+  getStationAccessInfo,
+  getProviderAppLink,
+  STATION_QUICK_TAGS,
+  getStationTagsMap,
+  toggleStationTag
+} from '../utils/stationStatus';
 import { shareTextOrCopy } from '../utils/shareUtils';
 
 const PROVIDER_HOTLINES = {
@@ -63,6 +69,7 @@ export function StationDetailModal({ station, carData, batteryPct = 80, onClose,
   const [reportFeedback, setReportFeedback] = useState('');
   const [isFavorite, setIsFavorite] = useState(false);
   const [stationMemo, setStationMemo] = useState('');
+  const [selectedTagIds, setSelectedTagIds] = useState([]);
   const [memoSavedBanner, setMemoSavedBanner] = useState('');
   const [shareFeedback, setShareFeedback] = useState('');
 
@@ -80,6 +87,13 @@ export function StationDetailModal({ station, carData, batteryPct = 80, onClose,
       setStationMemo(allMemos[station.id] || '');
     } catch {
       setStationMemo('');
+    }
+
+    try {
+      const tagsMap = getStationTagsMap();
+      setSelectedTagIds(Array.isArray(tagsMap[station.id]) ? tagsMap[station.id] : []);
+    } catch {
+      setSelectedTagIds([]);
     }
   }, [station]);
 
@@ -433,22 +447,59 @@ export function StationDetailModal({ station, carData, batteryPct = 80, onClose,
           </div>
         </div>
 
-        {/* Personal Station Memo & Quick Tags */}
+        {/* Personal Station Quick Experience Tags & Memo */}
         <div className="p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800 mb-4 space-y-2.5">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-extrabold text-white flex items-center gap-1.5">
               <FileText size={14} className="text-cyan-400" />
-              <span>บันทึกช่วยจำส่วนตัวประจำสถานีนี้</span>
+              <span>แท็กประสบการณ์จริง & โน้ตประจำตู้นี้</span>
             </span>
             {memoSavedBanner && (
               <span className="text-[10px] text-emerald-400 font-bold">{memoSavedBanner}</span>
             )}
           </div>
 
-          <div className="flex flex-wrap gap-1.5">
+          <div className="space-y-1.5">
+            <span className="text-[10px] text-slate-400 font-semibold block">
+              แตะติดแท็ก (โชว์เด่นบนการ์ดหน้าแรกและแผนที่ทันที):
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {STATION_QUICK_TAGS.map((tag) => {
+                const active = selectedTagIds.includes(tag.id);
+                const activeTone =
+                  tag.tone === 'rose'
+                    ? 'bg-rose-500 text-white border-rose-400'
+                    : tag.tone === 'amber'
+                    ? 'bg-amber-400 text-slate-950 border-amber-300'
+                    : tag.tone === 'cyan'
+                    ? 'bg-cyan-400 text-slate-950 border-cyan-300'
+                    : 'bg-emerald-500 text-slate-950 border-emerald-400';
+                return (
+                  <button
+                    key={tag.id}
+                    type="button"
+                    onClick={() => {
+                      const updated = toggleStationTag(station.id, tag.id);
+                      setSelectedTagIds(updated);
+                      setMemoSavedBanner('อัปเดตแท็กประจำตู้แล้ว');
+                      setTimeout(() => setMemoSavedBanner(''), 2000);
+                    }}
+                    className={`px-2.5 py-1 rounded-xl border text-[11px] font-extrabold transition active:scale-95 ${
+                      active ? activeTone : 'bg-slate-950 hover:bg-slate-800 border-slate-700/80 text-slate-300'
+                    }`}
+                  >
+                    {active ? `[เลือกแล้ว] ${tag.label}` : `+ ${tag.label}`}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5 pt-1 border-t border-slate-800/70">
             {QUICK_MEMO_TAGS.map((tag) => (
               <button
                 key={tag}
+                type="button"
                 onClick={() => {
                   const nextMemo = stationMemo.includes(tag)
                     ? stationMemo
@@ -457,7 +508,7 @@ export function StationDetailModal({ station, carData, batteryPct = 80, onClose,
                     : tag;
                   handleSaveMemo(nextMemo);
                 }}
-                className="px-2 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700/80 text-[10px] font-semibold text-slate-300 transition active:scale-95"
+                className="px-2 py-0.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 text-[10px] font-semibold text-slate-400 transition active:scale-95"
               >
                 + {tag}
               </button>

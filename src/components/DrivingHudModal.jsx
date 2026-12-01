@@ -14,7 +14,8 @@ import {
   Moon,
   Compass,
   Gauge,
-  Volume2
+  Volume2,
+  AlertTriangle
 } from 'lucide-react';
 import {
   getStationAccessInfo,
@@ -47,7 +48,8 @@ export function DrivingHudModal({
   autoScoutRadiusKm = 5,
   onToggleAutoScout,
   onChangeAutoScoutRadius,
-  onAnnounceAheadNow
+  onAnnounceAheadNow,
+  onOpenSos
 }) {
   const [countdown, setCountdown] = useState(() => getOffPeakCountdownInfo(new Date()));
   const [selectedIdx, setSelectedIdx] = useState(0);
@@ -121,13 +123,29 @@ export function DrivingHudModal({
           </div>
         </div>
 
-        <button
-          onClick={onClose}
-          className="px-3.5 py-2 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white font-extrabold text-xs flex items-center gap-1.5 active:scale-95 transition flex-shrink-0"
-        >
-          <X size={16} />
-          <span>ออกโหมดขับขี่</span>
-        </button>
+        <div className="flex items-center gap-1.5 flex-shrink-0">
+          {onOpenSos && (
+            <button
+              type="button"
+              onClick={onOpenSos}
+              className={`px-2.5 py-2 rounded-2xl border font-extrabold text-xs flex items-center gap-1 active:scale-95 transition ${
+                batteryPct <= 20
+                  ? 'bg-rose-500 text-white border-rose-400 animate-pulse'
+                  : 'bg-rose-500/20 hover:bg-rose-500/30 border-rose-500/45 text-rose-300'
+              }`}
+            >
+              <AlertTriangle size={14} />
+              <span>SOS</span>
+            </button>
+          )}
+          <button
+            onClick={onClose}
+            className="px-3.5 py-2 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white font-extrabold text-xs flex items-center gap-1.5 active:scale-95 transition"
+          >
+            <X size={16} />
+            <span>ออกโหมดขับขี่</span>
+          </button>
+        </div>
       </div>
 
       {/* Main High-Contrast Driving Dashboard */}

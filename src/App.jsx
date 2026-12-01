@@ -23,7 +23,8 @@ import {
   ChevronUp,
   Mic,
   Timer,
-  Square
+  Square,
+  AlertTriangle
 } from 'lucide-react';
 import { INITIAL_STATIONS, ROUTES, ALL_STATIONS, ALL_STATIONS_FLAT, MY_CAR_DATA } from './data/stations';
 import { speechService } from './services/speechService';
@@ -41,7 +42,8 @@ import {
   stationMatchesAmenity,
   getStationCcs2Status,
   buildAiCoPilotCcs2Message,
-  isStationAheadOnHeading
+  isStationAheadOnHeading,
+  getStationTagsMap
 } from './utils/stationStatus';
 import {
   searchLocalThailandPlaces,
@@ -70,6 +72,9 @@ const DrivingHudModal = lazy(() =>
 );
 const StationCompareModal = lazy(() =>
   import('./components/StationCompareModal').then((m) => ({ default: m.StationCompareModal }))
+);
+const SosRescueModal = lazy(() =>
+  import('./components/SosRescueModal').then((m) => ({ default: m.SosRescueModal }))
 );
 
 function TabLoadingFallback() {
@@ -125,10 +130,18 @@ export function App() {
   const [selectedStation, setSelectedStation] = useState(null);
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
   const [isDrivingHudOpen, setIsDrivingHudOpen] = useState(false);
+  const [isSosOpen, setIsSosOpen] = useState(false);
   const [isCompareOpen, setIsCompareOpen] = useState(false);
   const [compareStationAId, setCompareStationAId] = useState(null);
   const [isFilterDrawerOpen, setIsFilterDrawerOpen] = useState(false);
   const [isBatteryPickerOpen, setIsBatteryPickerOpen] = useState(false);
+  const [stationTagsMap, setStationTagsMap] = useState(() => getStationTagsMap());
+
+  useEffect(() => {
+    const syncTags = () => setStationTagsMap(getStationTagsMap());
+    window.addEventListener('ev-station-tags-updated', syncTags);
+    return () => window.removeEventListener('ev-station-tags-updated', syncTags);
+  }, []);
 
   // Live GPS AI Co-Pilot: Proactively announces upcoming free CCS2 fast chargers while driving
   const [autoScoutEnabled, setAutoScoutEnabled] = useState(() => {
@@ -1158,14 +1171,30 @@ export function App() {
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => setIsBatteryPickerOpen(!isBatteryPickerOpen)}
-                      className="px-2.5 py-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-emerald-500/35 text-emerald-300 text-[11px] font-extrabold flex items-center gap-1 flex-shrink-0 active:scale-95 transition"
-                    >
-                      <BatteryCharging size={13} />
-                      <span>ปรับแบต</span>
-                    </button>
+                    <div className="flex items-center gap-1.5 flex-shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setIsSosOpen(true)}
+                        title="โหมดฉุกเฉินแบตใกล้หมด (SOS Rescue)"
+                        className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-extrabold flex items-center gap-1 active:scale-95 transition ${
+                          batteryPct <= 20
+                            ? 'bg-rose-500 text-white border-rose-400 animate-pulse shadow'
+                            : 'bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border-rose-500/40'
+                        }`}
+                      >
+                        <AlertTriangle size={12} />
+                        <span>SOS</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setIsBatteryPickerOpen(!isBatteryPickerOpen)}
+                        className="px-2.5 py-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-emerald-500/35 text-emerald-300 text-[11px] font-extrabold flex items-center gap-1 active:scale-95 transition"
+                      >
+                        <BatteryCharging size={13} />
+                        <span>ปรับแบต</span>
+                      </button>
+                    </div>
                   </div>
 
                   {/* Collapsible Quick Battery Selector */}
@@ -1654,6 +1683,7 @@ export function App() {
                   <StationCard
                     key={station.id}
                     station={station}
+                    quickTagIds={stationTagsMap[station.id] || []}
                     onSelect={(s) => setSelectedStation(s)}
                     onNavigate={(s) => handleNavigate(s)}
                   />
@@ -1774,6 +1804,26 @@ export function App() {
             onToggleAutoScout={handleToggleAutoScout}
             onChangeAutoScoutRadius={handleChangeAutoScoutRadius}
             onAnnounceAheadNow={handleAnnounceAheadCcs2Now}
+            onOpenSos={() => {
+              setIsDrivingHudOpen(false);
+              setIsSosOpen(true);
+            }}
+          />
+        </Suspense>
+      )}
+
+      {/* SOS Low-Battery Emergency Rescue Modal */}
+      {isSosOpen && (
+        <Suspense fallback={null}>
+          <SosRescueModal
+            isOpen={isSosOpen}
+            onClose={() => setIsSosOpen(false)}
+            carData={carData}
+            batteryPct={batteryPct}
+            onChangeBattery={handleSaveCarSettings}
+            stations={stations}
+            onNavigate={handleNavigate}
+            onSelectStation={(s) => setSelectedStation(s)}
           />
         </Suspense>
       )}

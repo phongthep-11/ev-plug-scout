@@ -55,6 +55,11 @@ export function ChargingCalculatorTab({ car, batteryPct, onSaveCarSettings, glob
   const [nowClockMs, setNowClockMs] = useState(() => Date.now());
   const [feedbackMsg, setFeedbackMsg] = useState('');
 
+  // Home TOU Meter & Wallbox ROI Calculator State
+  const [roiMonthlyKm, setRoiMonthlyKm] = useState(1500);
+  const [roiInstallCost, setRoiInstallCost] = useState(25000);
+  const [showScheduleGuide, setShowScheduleGuide] = useState(false);
+
   // Local banner override for test voice button (timer itself lives globally in App.jsx)
   const [localTimerBanner, setLocalTimerBanner] = useState('');
 
@@ -619,6 +624,168 @@ export function ChargingCalculatorTab({ car, batteryPct, onSaveCarSettings, glob
               </button>
             </div>
           </div>
+
+          {/* Card 3: Home TOU Meter & Wallbox ROI Calculator + JAECOO 5 EV 22:00 Scheduled Charging Guide */}
+          {(() => {
+            const monthlyKwh = Math.max(10, Math.round(roiMonthlyKm / 6.0));
+            const touMonthly = Math.round(monthlyKwh * 2.63);
+            const normalHomeMonthly = Math.round(monthlyKwh * 4.42);
+            const publicDcMonthly = Math.round(monthlyKwh * 6.5);
+            const saveYearVsNormal = Math.max(0, (normalHomeMonthly - touMonthly) * 12);
+            const saveYearVsDc = Math.max(0, (publicDcMonthly - touMonthly) * 12);
+            const paybackVsDcMonths =
+              roiInstallCost > 0 ? Math.ceil(roiInstallCost / Math.max(1, publicDcMonthly - touMonthly)) : 0;
+            const paybackVsNormalMonths =
+              roiInstallCost > 0 ? Math.ceil(roiInstallCost / Math.max(1, normalHomeMonthly - touMonthly)) : 0;
+
+            return (
+              <div className="p-4 sm:p-5 rounded-3xl bg-gradient-to-br from-[#0f2130] via-[#0c1724] to-[#0a101a] border border-cyan-500/35 space-y-3.5 shadow-xl">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-extrabold text-white flex items-center gap-2">
+                      <Home size={16} className="text-cyan-400" />
+                      <span>คำนวณคุ้มทุนมิเตอร์ TOU / Wallbox ที่บ้าน</span>
+                    </h3>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      เทียบค่าไฟบ้าน TOU (2.63 บ.) vs ไฟบ้านปกติ (4.42 บ.) vs ตู้นอกบ้าน (6.50 บ.)
+                    </p>
+                  </div>
+                  <span className="px-2 py-1 rounded-xl bg-cyan-500/15 border border-cyan-500/35 text-cyan-300 text-[10px] font-mono font-extrabold whitespace-nowrap">
+                    ~{monthlyKwh} kWh/ด.
+                  </span>
+                </div>
+
+                {/* Monthly Driving Distance Selector */}
+                <div className="space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-slate-300 font-semibold">1. ระยะทางขับ JAECOO 5 EV ต่อเดือน:</span>
+                    <span className="font-mono font-extrabold text-emerald-400">
+                      {roiMonthlyKm.toLocaleString()} กม./เดือน
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5 text-[11px]">
+                    {[800, 1500, 2500, 4000].map((km) => (
+                      <button
+                        key={km}
+                        type="button"
+                        onClick={() => setRoiMonthlyKm(km)}
+                        className={`py-1.5 rounded-xl font-extrabold border transition active:scale-95 ${
+                          roiMonthlyKm === km
+                            ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                            : 'bg-slate-900 text-slate-300 border-slate-800'
+                        }`}
+                      >
+                        {km.toLocaleString()} กม.
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Installation Budget Selector */}
+                <div className="space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-slate-300 font-semibold">2. งบขอมิเตอร์ TOU + ติดตั้ง Wallbox:</span>
+                    <span className="font-mono font-extrabold text-cyan-300">
+                      {roiInstallCost === 0 ? 'มีแล้ว (0 บ.)' : `${roiInstallCost.toLocaleString()} บาท`}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5 text-[11px]">
+                    {[
+                      { val: 0, label: 'มีแล้ว' },
+                      { val: 15000, label: '15,000 บ.' },
+                      { val: 25000, label: '25,000 บ.' },
+                      { val: 35000, label: '35,000 บ.' }
+                    ].map((opt) => (
+                      <button
+                        key={opt.val}
+                        type="button"
+                        onClick={() => setRoiInstallCost(opt.val)}
+                        className={`py-1.5 rounded-xl font-extrabold border transition active:scale-95 ${
+                          roiInstallCost === opt.val
+                            ? 'bg-cyan-500 text-slate-950 border-cyan-400'
+                            : 'bg-slate-900 text-slate-300 border-slate-800'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* 3-Tier Monthly Cost Comparison */}
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="p-2.5 rounded-2xl bg-emerald-950/55 border border-emerald-500/45">
+                    <span className="text-[10px] text-emerald-300 font-bold block">บ้าน TOU (22:00+)</span>
+                    <span className="text-base font-extrabold text-emerald-300 font-mono">
+                      {touMonthly.toLocaleString()} บ.
+                    </span>
+                    <span className="text-[10px] text-emerald-400 block">ต่อเดือน (คุ้มสุด)</span>
+                  </div>
+                  <div className="p-2.5 rounded-2xl bg-slate-950/90 border border-slate-800">
+                    <span className="text-[10px] text-slate-400 block">ไฟบ้านปกติ</span>
+                    <span className="text-base font-extrabold text-white font-mono">
+                      {normalHomeMonthly.toLocaleString()} บ.
+                    </span>
+                    <span className="text-[10px] text-amber-300 block">แพงกว่า {saveYearVsNormal.toLocaleString()}/ปี</span>
+                  </div>
+                  <div className="p-2.5 rounded-2xl bg-slate-950/90 border border-slate-800">
+                    <span className="text-[10px] text-slate-400 block">ชาร์จตู้นอกบ้าน</span>
+                    <span className="text-base font-extrabold text-rose-300 font-mono">
+                      {publicDcMonthly.toLocaleString()} บ.
+                    </span>
+                    <span className="text-[10px] text-rose-400 block">แพงกว่า {saveYearVsDc.toLocaleString()}/ปี</span>
+                  </div>
+                </div>
+
+                {/* Payback Summary Strip */}
+                <div className="p-3 rounded-2xl bg-slate-950/85 border border-slate-800 text-xs space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-300">ประหยัดเมื่อเทียบกับชาร์จตู้นอกบ้าน:</span>
+                    <span className="font-mono font-extrabold text-emerald-400">
+                      +{saveYearVsDc.toLocaleString()} บาท/ปี
+                    </span>
+                  </div>
+                  {roiInstallCost > 0 && (
+                    <div className="flex items-center justify-between text-[11px] pt-1 border-t border-slate-800/80">
+                      <span className="text-slate-400">ระยะคืนทุนค่าติดตั้ง ({roiInstallCost.toLocaleString()} บ.):</span>
+                      <span className="font-extrabold text-cyan-300">
+                        ~{paybackVsDcMonths} เดือน (เทียบตู้นอก) / ~{paybackVsNormalMonths} เดือน (เทียบไฟบ้าน)
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Collapsible JAECOO 5 EV 22:00 Scheduled Charging Guide */}
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setShowScheduleGuide(!showScheduleGuide)}
+                    className="w-full py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-cyan-300 font-extrabold text-xs flex items-center justify-between transition"
+                  >
+                    <span>ไกด์ตั้งเวลาชาร์จ Off-Peak 22:00 น. บนจอกลาง JAECOO 5 EV</span>
+                    <span>{showScheduleGuide ? 'ซ่อน' : 'ดูขั้นตอน'}</span>
+                  </button>
+
+                  {showScheduleGuide && (
+                    <ol className="mt-2 p-3 rounded-2xl bg-slate-950/90 border border-slate-800 space-y-1.5 text-[11px] text-slate-300 list-decimal list-inside leading-relaxed animate-fade-in">
+                      <li>
+                        แตะเมนู <b className="text-white">ตั้งค่ารถ (Vehicle) -&gt; พลังงาน (Energy / Charging)</b> บนหน้าจอกลาง JAECOO 5 EV
+                      </li>
+                      <li>
+                        เปิดสวิตช์ <b className="text-emerald-300">ตั้งเวลาชาร์จล่วงหน้า (Scheduled Charging)</b> แล้วเลือกทำซ้ำทุกวัน
+                      </li>
+                      <li>
+                        ตั้งเวลาเริ่ม <b className="text-cyan-300 font-mono">22:05 น.</b> และหยุด <b className="text-cyan-300 font-mono">08:55 น.</b> (เผื่อเวลาคลาดเคลื่อนมิเตอร์ กฟน./กฟภ. 5 นาที เพื่อได้เรท 2.63 บ. ชัวร์ 100%)
+                      </li>
+                      <li>
+                        กลับถึงบ้านเสียบสาย Wallbox ทิ้งไว้ได้เลย รถจะเข้าโหมดรอและเริ่มดูดไฟอัตโนมัติตอน 22:05 น. ส่วนวันเสาร์-อาทิตย์ และวันหยุดราชการชาร์จได้เรท Off-Peak ทั้งวันครับ
+                      </li>
+                    </ol>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
 

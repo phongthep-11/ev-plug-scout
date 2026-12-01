@@ -8,12 +8,16 @@ import {
   CalendarCheck,
   AlertCircle
 } from 'lucide-react';
-import { getStationAccessInfo } from '../utils/stationStatus';
+import { getStationAccessInfo, STATION_QUICK_TAGS } from '../utils/stationStatus';
 
-export function StationCard({ station, onSelect, onNavigate }) {
+export function StationCard({ station, quickTagIds = [], onSelect, onNavigate }) {
   const access = getStationAccessInfo(station);
   const isAvailable = access.availPlugs > 0;
   const isAllEmpty = access.occupancyState === 'EMPTY_ALL_FREE';
+  const activeTags =
+    Array.isArray(quickTagIds) && quickTagIds.length > 0
+      ? STATION_QUICK_TAGS.filter((t) => quickTagIds.includes(t.id))
+      : [];
 
   const effectiveKw = Math.min(130, station.powerKw || 120) * 0.62;
   const estChargeMin = Math.max(25, Math.round((33.5 / effectiveKw) * 60));
@@ -111,6 +115,27 @@ export function StationCard({ station, onSelect, onNavigate }) {
             <span className="text-emerald-400">~{estChargeMin} น. ({access.estCost30To80Baht} บ.)</span>
           </span>
         </div>
+
+        {activeTags.length > 0 && (
+          <div className="flex flex-wrap gap-1 pt-1.5 border-t border-slate-800/70">
+            {activeTags.map((tag) => (
+              <span
+                key={tag.id}
+                className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold border ${
+                  tag.tone === 'rose'
+                    ? 'bg-rose-500/15 text-rose-300 border-rose-500/40'
+                    : tag.tone === 'amber'
+                    ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                    : tag.tone === 'cyan'
+                    ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40'
+                    : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                }`}
+              >
+                {tag.label}
+              </span>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Row 3: Clean 2-Button Footer */}

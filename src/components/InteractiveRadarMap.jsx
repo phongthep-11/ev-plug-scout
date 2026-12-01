@@ -18,7 +18,7 @@ import {
   Radio,
   Loader2
 } from 'lucide-react';
-import { getStationAccessInfo } from '../utils/stationStatus';
+import { getStationAccessInfo, getStationTags } from '../utils/stationStatus';
 import { scanNearbyOsmChargers } from '../services/placeSearchService';
 
 function getBrandHexColors(provider = '') {
@@ -45,15 +45,24 @@ export function InteractiveRadarMap({
   const [selectedPin, setSelectedPin] = useState(() => stations[0] || null);
   const [zoomLevel, setZoomLevel] = useState(1);
   const [mapMode, setMapMode] = useState('street'); // Default to Real Interactive Leaflet Street Map!
+  const [tileStyle, setTileStyle] = useState('street'); // 'street' | 'satellite'
   const [radarFilter, setRadarFilter] = useState('all'); // 'all' | 'empty' | 'walkin' | 'fast'
   const [osmStations, setOsmStations] = useState([]);
   const [isScanningOsm, setIsScanningOsm] = useState(false);
   const [osmScanMessage, setOsmScanMessage] = useState('');
+  const [tagsVersion, setTagsVersion] = useState(0);
 
   const mapContainerRef = useRef(null);
   const mapInstanceRef = useRef(null);
+  const tileGroupRef = useRef(null);
   const markersLayerRef = useRef(null);
   const carMarkerRef = useRef(null);
+
+  useEffect(() => {
+    const onTagsChange = () => setTagsVersion((v) => v + 1);
+    window.addEventListener('ev-station-tags-updated', onTagsChange);
+    return () => window.removeEventListener('ev-station-tags-updated', onTagsChange);
+  }, []);
 
   const centerLat = userLocation?.lat || 13.8434;
   const centerLng = userLocation?.lng || 100.4034;
@@ -106,14 +115,10 @@ export function InteractiveRadarMap({
       attributionControl: false
     });
 
-    // Free Esri World Street Map (No API Key Required, crisp Thai & English highway labels, auto dark/light via CSS)
-    L.tileLayer(
-      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
-      { maxNativeZoom: 18, maxZoom: 19 }
-    ).addTo(map);
-
+    const tileGroup = L.layerGroup().addTo(map);
     const markersLayer = L.layerGroup().addTo(map);
     mapInstanceRef.current = map;
+    tileGroupRef.current = tileGroup;
     markersLayerRef.current = markersLayer;
 
     // Force size invalidation after mount animation settles
@@ -126,10 +131,41 @@ export function InteractiveRadarMap({
     return () => {
       map.remove();
       mapInstanceRef.current = null;
+      tileGroupRef.current = null;
       markersLayerRef.current = null;
       carMarkerRef.current = null;
     };
   }, [mapMode]);
+
+  // Switch between Free Esri World Street Map and Real Esri Satellite Hybrid Imagery (No API Key)
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    const tileGroup = tileGroupRef.current;
+    if (!map || !tileGroup || mapMode !== 'street') return;
+
+    tileGroup.clearLayers();
+    map.getContainer().classList.toggle('ev-map-satellite', tileStyle === 'satellite');
+
+    if (tileStyle === 'satellite') {
+      L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        { maxNativeZoom: 18, maxZoom: 19 }
+      ).addTo(tileGroup);
+      L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',
+        { maxNativeZoom: 18, maxZoom: 19, opacity: 0.85 }
+      ).addTo(tileGroup);
+      L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+        { maxNativeZoom: 18, maxZoom: 19, opacity: 0.9 }
+      ).addTo(tileGroup);
+    } else {
+      L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+        { maxNativeZoom: 18, maxZoom: 19 }
+      ).addTo(tileGroup);
+    }
+  }, [tileStyle, mapMode]);
 
   // Update JAECOO 5 EV Live Car Marker on Leaflet Map
   useEffect(() => {
@@ -322,6 +358,18 @@ export function InteractiveRadarMap({
           </div>
         ) : (
           <div className="flex items-center gap-1 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setTileStyle((prev) => (prev === 'street' ? 'satellite' : 'street'))}
+              className={`px-2.5 py-1.5 rounded-xl border font-extrabold flex items-center gap-1 active:scale-95 transition ${
+                tileStyle === 'satellite'
+                  ? 'bg-cyan-500 text-slate-950 border-cyan-400'
+                  : 'bg-slate-900 hover:bg-slate-800 border-cyan-500/40 text-cyan-300'
+              }`}
+            >
+              <Layers size={12} />
+              <span>{tileStyle === 'satellite' ? 'ถนน' : 'ดาวเทียม'}</span>
+            </button>
             <button
               onClick={handleRecenterOnCar}
               className="px-2.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 font-bold flex items-center gap-1 active:scale-95 transition"
@@ -560,6 +608,32 @@ export function InteractiveRadarMap({
               <span>{activeAccess.isPureWalkIn ? 'ไม่ต้องจอง (Walk-in)' : 'เข้าได้เลย / จองได้'}</span>
             </span>
           </div>
+
+          {(() => {
+            void tagsVersion;
+            const mapTags = getStationTags(activeStation.id);
+            if (mapTags.length === 0) return null;
+            return (
+              <div className="flex flex-wrap gap-1.5">
+                {mapTags.map((tag) => (
+                  <span
+                    key={tag.id}
+                    className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold border ${
+                      tag.tone === 'rose'
+                        ? 'bg-rose-500/15 text-rose-300 border-rose-500/40'
+                        : tag.tone === 'amber'
+                        ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                        : tag.tone === 'cyan'
+                        ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40'
+                        : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                    }`}
+                  >
+                    {tag.label}
+                  </span>
+                ))}
+              </div>
+            );
+          })()}
 
           <div className="grid grid-cols-2 gap-2 pt-1">
             <button
