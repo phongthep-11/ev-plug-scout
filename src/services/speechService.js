@@ -48,9 +48,21 @@ class SpeechService {
     return /;\s*wv\)/i.test(ua) || (Boolean(window?.Capacitor) && /android/i.test(ua));
   }
 
-  // Prime HTML5 Audio element on user tap so Android WebView/Chrome unlocks audio immediately
+  isNativeTtsReady() {
+    return (
+      typeof window !== 'undefined' &&
+      Boolean(window.AndroidNativeTTS) &&
+      typeof window.AndroidNativeTTS.speak === 'function' &&
+      (typeof window.AndroidNativeTTS.isReady !== 'function' || window.AndroidNativeTTS.isReady())
+    );
+  }
+
+  // Prime HTML5 Audio element ONLY when Native Android TTS bridge is NOT active!
+  // Playing HTML5 <audio> inside Android WebView triggers Chromium permanent AUDIOFOCUS_GAIN,
+  // which hard-pauses Spotify / YouTube Music on Android Auto and prevents auto-resume.
   unlockAudio() {
     if (typeof window === 'undefined') return;
+    if (this.isNativeTtsReady() || Boolean(window.AndroidNativeTTS)) return;
     if (!this.audioEl) {
       const a = new Audio();
       a.preload = 'auto';
@@ -58,7 +70,7 @@ class SpeechService {
       this.audioEl = a;
     }
     try {
-      // Short silent WAV data URI primes media playback gesture lock cleanly
+      // Short silent WAV data URI primes media playback gesture lock cleanly in web browsers
       this.audioEl.src = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
       const p = this.audioEl.play();
       if (p && typeof p.catch === 'function') p.catch(() => {});
@@ -106,6 +118,13 @@ class SpeechService {
     const finish = () => {
       if (this.speakSeq !== seqId) return;
       this.isSpeaking = false;
+      try {
+        if (this.audioEl) {
+          this.audioEl.pause();
+          this.audioEl.removeAttribute('src');
+          this.audioEl.load();
+        }
+      } catch {}
       if (onEnd) onEnd();
     };
 

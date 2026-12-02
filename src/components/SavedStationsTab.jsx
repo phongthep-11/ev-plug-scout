@@ -726,10 +726,10 @@ export function SavedStationsTab({ stations, userLocation, onSelect, onNavigate,
                 <span className="text-slate-400 font-semibold">{APP_BUILD_LABEL}</span>
               </div>
               <ul className="text-slate-300 space-y-0.5 list-disc list-inside text-[11px]">
+                <li>แก้เพลงบนรถ (Spotify / YouTube Music) หยุดไม่เล่นต่อหลัง AI พูด: ใช้ AudioFocus ชุดเดียวคืนสิทธิ์สะอาด + เสียงเตือน Native ไม่แย่งลำโพงถาวร</li>
                 <li>หุ่นยนต์อัปเดตตู้ชาร์จเปิดใหม่ทั่วไทย 77 จังหวัดอัตโนมัติทุกสัปดาห์ (Geofabrik OSM Cloud Sync) พร้อมเก็บแคชออฟไลน์</li>
                 <li>วางลิงก์ Google Maps ดูดพิกัด + ค่าย + กำลังไฟ ปักหมุดตู้เปิดใหม่ใน 3 วินาที ผูกปุ่มเช็กสดแอปค่ายให้อัตโนมัติ</li>
                 <li>ศูนย์รวมเบอร์โทรแก้ตู้ค้างทุกค่ายในไทย (1-Tap Speed Dial) ยืนยันเบอร์ทางการครบทุกเครือข่าย + โทรตรงจากหน้าสถานี</li>
-                <li>Honest Occupancy Mode, Live Timestamped Crowdsource, โหมดหนีคิวเทศกาล และ Android Auto HUD</li>
               </ul>
             </div>
 

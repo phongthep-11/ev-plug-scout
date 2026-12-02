@@ -5,10 +5,14 @@ import android.content.Intent;
 import android.graphics.Color;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
+import android.media.AudioFormat;
 import android.media.AudioManager;
+import android.media.AudioTrack;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.view.View;
@@ -28,6 +32,20 @@ public class MainActivity extends BridgeActivity {
     private AudioManager audioManager;
     private AudioFocusRequest focusRequest;
     private AudioAttributes navAudioAttrs;
+    private AudioAttributes chimeAudioAttrs;
+
+    // Synchronized single-token AudioFocus state machine so music NEVER stays paused after AI speaks
+    private final Object audioLock = new Object();
+    private boolean hasAudioFocus = false;
+    private boolean ttsSpeaking = false;
+    private boolean chimePlaying = false;
+    private String activeUtteranceId = null;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private Runnable focusSafetyReleaseRunnable = null;
+
+    private final AudioManager.OnAudioFocusChangeListener navFocusListener = focusChange -> {
+        // Transient navigation guidance only ducks background music; no permanent takeover
+    };
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -62,8 +80,22 @@ public class MainActivity extends BridgeActivity {
             .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build();
+        chimeAudioAttrs = new AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build();
 
-        // Initialize Native Android Thai Text-To-Speech with car-stereo music ducking for Android Auto
+        // Build ONE reusable AudioFocusRequest (AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK) so abandoning ALWAYS matches cleanly
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                .setAudioAttributes(navAudioAttrs)
+                .setAcceptsDelayedFocusGain(false)
+                .setWillPauseWhenDucked(false)
+                .setOnAudioFocusChangeListener(navFocusListener, mainHandler)
+                .build();
+        }
+
+        // Initialize Native Android Thai Text-To-Speech with clean transient car-stereo ducking
         nativeTts = new TextToSpeech(this, status -> {
             if (status == TextToSpeech.SUCCESS) {
                 int res = nativeTts.setLanguage(new Locale("th", "TH"));
@@ -73,17 +105,41 @@ public class MainActivity extends BridgeActivity {
                     nativeTts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                         @Override
                         public void onStart(String utteranceId) {
-                            requestNavAudioFocus();
+                            synchronized (audioLock) {
+                                if (utteranceId != null && utteranceId.equals(activeUtteranceId)) {
+                                    ttsSpeaking = true;
+                                    requestNavAudioFocusLocked();
+                                }
+                            }
                         }
 
                         @Override
                         public void onDone(String utteranceId) {
-                            abandonNavAudioFocus();
+                            onTtsUtteranceFinished(utteranceId);
                         }
 
                         @Override
                         public void onError(String utteranceId) {
-                            abandonNavAudioFocus();
+                            onTtsUtteranceFinished(utteranceId);
+                        }
+
+                        @Override
+                        public void onError(String utteranceId, int errorCode) {
+                            onTtsUtteranceFinished(utteranceId);
+                        }
+
+                        @Override
+                        public void onStop(String utteranceId, boolean interrupted) {
+                            if (!interrupted) {
+                                onTtsUtteranceFinished(utteranceId);
+                            } else {
+                                synchronized (audioLock) {
+                                    if (utteranceId != null && utteranceId.equals(activeUtteranceId)) {
+                                        ttsSpeaking = false;
+                                        abandonNavAudioFocusIfIdleLocked();
+                                    }
+                                }
+                            }
                         }
                     });
                     ttsReady = true;
@@ -91,7 +147,7 @@ public class MainActivity extends BridgeActivity {
             }
         });
 
-        // Attach Native TTS & Android Auto Navigation Launcher JS Bridge
+        // Attach Native TTS, Chime & Android Auto Navigation Launcher JS Bridge
         if (getBridge() != null && getBridge().getWebView() != null) {
             WebView webView = getBridge().getWebView();
             webView.getSettings().setMediaPlaybackRequiresUserGesture(false);
@@ -99,43 +155,165 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    private void requestNavAudioFocus() {
-        if (audioManager == null) return;
+    private void onTtsUtteranceFinished(String utteranceId) {
+        synchronized (audioLock) {
+            if (utteranceId != null && utteranceId.equals(activeUtteranceId)) {
+                ttsSpeaking = false;
+                activeUtteranceId = null;
+                cancelFocusSafetyTimeout();
+                abandonNavAudioFocusIfIdleLocked();
+            }
+        }
+    }
+
+    private void requestNavAudioFocusLocked() {
+        if (audioManager == null || hasAudioFocus) return;
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-                    .setAudioAttributes(navAudioAttrs)
-                    .setWillPauseWhenDucked(false)
-                    .build();
-                audioManager.requestAudioFocus(focusRequest);
+            int result;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focusRequest != null) {
+                result = audioManager.requestAudioFocus(focusRequest);
             } else {
-                audioManager.requestAudioFocus(
-                    null,
+                result = audioManager.requestAudioFocus(
+                    navFocusListener,
                     AudioManager.STREAM_MUSIC,
                     AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
                 );
             }
+            if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                hasAudioFocus = true;
+            }
         } catch (Exception ignored) {
-            // ignore audio focus edge errors
+            // ignore edge audio focus errors
         }
     }
 
-    private void abandonNavAudioFocus() {
-        if (audioManager == null) return;
+    private void abandonNavAudioFocusIfIdleLocked() {
+        if (ttsSpeaking || chimePlaying || !hasAudioFocus || audioManager == null) return;
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focusRequest != null) {
                 audioManager.abandonAudioFocusRequest(focusRequest);
             } else {
-                audioManager.abandonAudioFocus(null);
+                audioManager.abandonAudioFocus(navFocusListener);
             }
         } catch (Exception ignored) {
             // ignore
+        } finally {
+            hasAudioFocus = false;
         }
+    }
+
+    private void forceAbandonNavAudioFocus() {
+        cancelFocusSafetyTimeout();
+        synchronized (audioLock) {
+            ttsSpeaking = false;
+            chimePlaying = false;
+            activeUtteranceId = null;
+            if (audioManager != null && hasAudioFocus) {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focusRequest != null) {
+                        audioManager.abandonAudioFocusRequest(focusRequest);
+                    } else {
+                        audioManager.abandonAudioFocus(navFocusListener);
+                    }
+                } catch (Exception ignored) {
+                    // ignore
+                }
+            }
+            hasAudioFocus = false;
+        }
+    }
+
+    private void cancelFocusSafetyTimeout() {
+        if (focusSafetyReleaseRunnable != null) {
+            mainHandler.removeCallbacks(focusSafetyReleaseRunnable);
+            focusSafetyReleaseRunnable = null;
+        }
+    }
+
+    private void scheduleFocusSafetyTimeout(String expectedUtteranceId, long delayMs) {
+        cancelFocusSafetyTimeout();
+        focusSafetyReleaseRunnable = () -> {
+            synchronized (audioLock) {
+                if (expectedUtteranceId != null && expectedUtteranceId.equals(activeUtteranceId)) {
+                    ttsSpeaking = false;
+                    activeUtteranceId = null;
+                    abandonNavAudioFocusIfIdleLocked();
+                }
+            }
+        };
+        mainHandler.postDelayed(focusSafetyReleaseRunnable, delayMs);
+    }
+
+    // Play a gentle native automotive chime on USAGE_ASSISTANCE_NAVIGATION_GUIDANCE
+    // so Chromium WebView AudioContext is NEVER used and car music resumes/un-ducks cleanly!
+    private void playNativeNavChime(boolean isAlert) {
+        new Thread(() -> {
+            AudioTrack track = null;
+            try {
+                final int sampleRate = 24000;
+                final int durationMs = isAlert ? 220 : 140;
+                final int numSamples = (sampleRate * durationMs) / 1000;
+                final short[] pcm = new short[numSamples];
+                final double fStart = isAlert ? 587.33 : 440.0;
+                final double fEnd = isAlert ? 880.0 : 659.25;
+                final double amp = isAlert ? 0.22 : 0.16;
+
+                double phase = 0.0;
+                for (int i = 0; i < numSamples; i++) {
+                    double t = (double) i / numSamples;
+                    double freq = fStart + (fEnd - fStart) * Math.min(1.0, t * 1.6);
+                    phase += (2.0 * Math.PI * freq) / sampleRate;
+                    double env = Math.sin(Math.PI * t);
+                    pcm[i] = (short) Math.round(Math.sin(phase) * env * amp * Short.MAX_VALUE);
+                }
+
+                if (isAlert) {
+                    synchronized (audioLock) {
+                        chimePlaying = true;
+                        requestNavAudioFocusLocked();
+                    }
+                }
+
+                AudioFormat format = new AudioFormat.Builder()
+                    .setSampleRate(sampleRate)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build();
+
+                track = new AudioTrack.Builder()
+                    .setAudioAttributes(chimeAudioAttrs)
+                    .setAudioFormat(format)
+                    .setBufferSizeInBytes(pcm.length * 2)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build();
+
+                track.write(pcm, 0, pcm.length);
+                track.play();
+                Thread.sleep(durationMs + 45);
+            } catch (Exception ignored) {
+                // ignore chime failures
+            } finally {
+                if (track != null) {
+                    try {
+                        track.stop();
+                    } catch (Exception ignored) {}
+                    try {
+                        track.release();
+                    } catch (Exception ignored) {}
+                }
+                if (isAlert) {
+                    synchronized (audioLock) {
+                        chimePlaying = false;
+                        abandonNavAudioFocusIfIdleLocked();
+                    }
+                }
+            }
+        }).start();
     }
 
     @Override
     public void onDestroy() {
-        abandonNavAudioFocus();
+        forceAbandonNavAudioFocus();
         if (nativeTts != null) {
             nativeTts.stop();
             nativeTts.shutdown();
@@ -150,11 +328,26 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public void playChime(String type) {
+            playNativeNavChime("alert".equals(type));
+        }
+
+        @JavascriptInterface
         public void speak(String text) {
             if (nativeTts != null && ttsReady && text != null && !text.trim().isEmpty()) {
                 runOnUiThread(() -> {
-                    requestNavAudioFocus();
-                    nativeTts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ev_copilot_" + System.currentTimeMillis());
+                    String utteranceId = "ev_copilot_" + System.currentTimeMillis();
+                    long safetyMs = Math.min(25000L, Math.max(5000L, text.length() * 140L + 2500L));
+                    synchronized (audioLock) {
+                        activeUtteranceId = utteranceId;
+                        ttsSpeaking = true;
+                        requestNavAudioFocusLocked();
+                    }
+                    scheduleFocusSafetyTimeout(utteranceId, safetyMs);
+                    int status = nativeTts.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId);
+                    if (status == TextToSpeech.ERROR) {
+                        onTtsUtteranceFinished(utteranceId);
+                    }
                 });
             }
         }
@@ -164,7 +357,7 @@ public class MainActivity extends BridgeActivity {
             if (nativeTts != null) {
                 runOnUiThread(() -> {
                     nativeTts.stop();
-                    abandonNavAudioFocus();
+                    forceAbandonNavAudioFocus();
                 });
             }
         }

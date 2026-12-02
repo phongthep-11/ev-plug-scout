@@ -1,8 +1,8 @@
 // Smart Occupancy, Booking Policy & Real-Time Tariff Analyzer for Thai EV Charging Networks
 import { getFreshCrowdReport, getCrowdStatusLabelTh } from '../services/crowdReportService';
 
-export const APP_VERSION = 'v4.0.0';
-export const APP_BUILD_LABEL = 'อัปเดตตู้ใหม่ทั่วไทยอัตโนมัติ (77 จว.) + เบอร์แก้ตู้ค้างทุกค่าย';
+export const APP_VERSION = 'v4.0.1';
+export const APP_BUILD_LABEL = 'แก้เพลงหยุดหลัง AI พูด (คืนสิทธิ์เสียงอัตโนมัติ) + ซิงก์ 376 ตู้ทั่วไทย';
 
 const WALK_IN_PURE_PROVIDERS = [
   'PEA VOLTA',
