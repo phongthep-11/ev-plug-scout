@@ -93,7 +93,9 @@ export function DrivingHudModal({
   }, [headingOverride, userLocation?.headingDeg]);
 
   const candidates = useMemo(() => {
-    const ccs2Avail = stations.filter((s) => getStationCcs2Status(s).isCcs2Available);
+    const ccs2Avail = stations.filter(
+      (s) => getStationCcs2Status(s).isCcs2Available && getStationAccessInfo(s).canEnterImmediately
+    );
     const pool = ccs2Avail.length > 0 ? ccs2Avail : stations;
 
     if (aheadOnly && activeHeadingDeg != null && userLocation?.lat && userLocation?.lng) {
@@ -111,7 +113,7 @@ export function DrivingHudModal({
     }
 
     return pool.slice(0, 6);
-  }, [stations, aheadOnly, activeHeadingDeg, userLocation?.lat, userLocation?.lng]);
+  }, [stations, aheadOnly, activeHeadingDeg, userLocation]);
 
   if (!isOpen) return null;
 

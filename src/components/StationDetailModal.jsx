@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   X,
   Navigation,
@@ -32,7 +32,8 @@ import {
   STATION_QUICK_TAGS,
   getStationTagsMap,
   toggleStationTag,
-  estimateStationFreeChance
+  estimateStationFreeChance,
+  estimateChargeMinutes
 } from '../utils/stationStatus';
 import { submitCrowdReport } from '../services/crowdReportService';
 import { shareTextOrCopy } from '../utils/shareUtils';
@@ -62,40 +63,40 @@ function getStationHotline(provider = '') {
   };
 }
 
-export function StationDetailModal({ station, carData, batteryPct = 80, onClose, onNavigate, onReportStatus, onCompare }) {
+export function StationDetailModal(props) {
+  if (!props.station) return null;
+  return <StationDetailModalContent key={props.station.id} {...props} />;
+}
+
+function StationDetailModalContent({ station, carData, batteryPct = 80, onClose, onNavigate, onReportStatus, onCompare }) {
   const [reportFeedback, setReportFeedback] = useState('');
   const [lastReportedType, setLastReportedType] = useState(null);
-  const [isFavorite, setIsFavorite] = useState(false);
-  const [stationMemo, setStationMemo] = useState('');
-  const [selectedTagIds, setSelectedTagIds] = useState([]);
-  const [memoSavedBanner, setMemoSavedBanner] = useState('');
-  const [shareFeedback, setShareFeedback] = useState('');
-
-  useEffect(() => {
-    if (!station) return;
+  const [isFavorite, setIsFavorite] = useState(() => {
     try {
       const favIds = JSON.parse(localStorage.getItem('ev_plug_scout_fav_ids') || '[]');
-      setIsFavorite(favIds.includes(station.id));
+      return favIds.includes(station.id);
     } catch {
-      setIsFavorite(false);
+      return false;
     }
-
+  });
+  const [stationMemo, setStationMemo] = useState(() => {
     try {
       const allMemos = JSON.parse(localStorage.getItem('ev_plug_scout_station_memos') || '{}');
-      setStationMemo(allMemos[station.id] || '');
+      return allMemos[station.id] || '';
     } catch {
-      setStationMemo('');
+      return '';
     }
-
+  });
+  const [selectedTagIds, setSelectedTagIds] = useState(() => {
     try {
       const tagsMap = getStationTagsMap();
-      setSelectedTagIds(Array.isArray(tagsMap[station.id]) ? tagsMap[station.id] : []);
+      return Array.isArray(tagsMap[station.id]) ? tagsMap[station.id] : [];
     } catch {
-      setSelectedTagIds([]);
+      return [];
     }
-  }, [station]);
-
-  if (!station) return null;
+  });
+  const [memoSavedBanner, setMemoSavedBanner] = useState('');
+  const [shareFeedback, setShareFeedback] = useState('');
 
   const access = getStationAccessInfo(station);
   const honest = estimateStationFreeChance(station);
@@ -112,8 +113,7 @@ export function StationDetailModal({ station, carData, batteryPct = 80, onClose,
   const pctToAdd = Math.max(0, targetPct - arrivalBatteryPct);
   const kwhToAdd = Math.round(((pctToAdd / 100) * batterySizeKwh) * 10) / 10;
   const stationKw = station.powerKw || 120;
-  const effectiveKw = stationKw <= 22 ? 7.0 : Math.min(stationKw, maxCarKw) * 0.82;
-  const estChargeMins = pctToAdd > 0 ? Math.max(5, Math.round((kwhToAdd / effectiveKw) * 60)) : 0;
+  const estChargeMins = pctToAdd > 0 ? estimateChargeMinutes(stationKw, kwhToAdd, maxCarKw) : 0;
   const estSessionCostBaht = Math.round(kwhToAdd * access.currentRateBaht);
 
   const handleToggleFavorite = () => {
@@ -128,6 +128,7 @@ export function StationDetailModal({ station, carData, batteryPct = 80, onClose,
         setIsFavorite(true);
       }
       localStorage.setItem('ev_plug_scout_fav_ids', JSON.stringify(updated));
+      window.dispatchEvent(new Event('ev-favs-updated'));
     } catch {}
   };
 
@@ -138,6 +139,7 @@ export function StationDetailModal({ station, carData, batteryPct = 80, onClose,
       const allMemos = JSON.parse(localStorage.getItem('ev_plug_scout_station_memos') || '{}');
       allMemos[station.id] = val;
       localStorage.setItem('ev_plug_scout_station_memos', JSON.stringify(allMemos));
+      window.dispatchEvent(new Event('ev-station-memos-updated'));
       setMemoSavedBanner('บันทึกโน้ตประจำสถานีนี้เรียบร้อย');
       setTimeout(() => setMemoSavedBanner(''), 2500);
     } catch {}
@@ -190,12 +192,13 @@ export function StationDetailModal({ station, carData, batteryPct = 80, onClose,
   const handleSpeakStation = () => {
     soundEffects.playListening();
     const bookingSpeech =
-      access.availPlugs > 0
+      access.canEnterImmediately
         ? access.isPureWalkIn
           ? 'ค่ายนี้ไม่ต้องจองล่วงหน้า สามารถขับเข้าไปสแกนคิวอาร์โค้ดหน้าตู้ได้เลยครับ'
           : 'ขณะนี้ช่องที่ว่างไม่มีคิวจอง สามารถขับเข้าชาร์จได้เลย หรือกดจองในแอปก่อนถึงก็ได้ครับ'
-        : 'ขณะนี้มีคนชาร์จเต็มทุกหัว ต้องรอคิวครับ';
-    const text = `${station.name} ระยะทาง ${station.distanceKm} กิโลเมตร ${access.occupancyBadgeText} ${bookingSpeech} คาดว่าเมื่อขับไปถึงจะเหลือแบตเตอรี่ประมาณ ${arrivalBatteryPct} เปอร์เซ็นต์ ชาร์จต่อถึง ${targetPct} เปอร์เซ็นต์ใช้เวลาประมาณ ${estChargeMins} นาที ค่าไฟประมาณ ${estSessionCostBaht} บาทครับ`;
+        : 'ขณะนี้มีรายงานว่าตู้เต็มหรือชำรุด แนะนำเช็กสดในแอปค่ายหรือเลือกตู้ถัดไปครับ';
+    const distSpeech = station.distanceKm != null ? `ระยะทาง ${station.distanceKm} กิโลเมตร ` : '';
+    const text = `${station.name} ${distSpeech}${access.occupancyBadgeText} ${bookingSpeech} คาดว่าเมื่อขับไปถึงจะเหลือแบตเตอรี่ประมาณ ${arrivalBatteryPct} เปอร์เซ็นต์ ชาร์จต่อถึง ${targetPct} เปอร์เซ็นต์ใช้เวลาประมาณ ${estChargeMins} นาที ค่าไฟประมาณ ${estSessionCostBaht} บาทครับ`;
     speechService.speak(text);
   };
 
@@ -227,7 +230,10 @@ export function StationDetailModal({ station, carData, batteryPct = 80, onClose,
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-sm animate-fade-in"
+      onClick={onClose}
+    >
       <div
         className="w-full max-w-lg bg-[#111726] border border-slate-700/80 rounded-t-3xl sm:rounded-3xl max-h-[90vh] overflow-y-auto shadow-2xl p-5 text-slate-100"
         onClick={(e) => e.stopPropagation()}
@@ -244,7 +250,8 @@ export function StationDetailModal({ station, carData, batteryPct = 80, onClose,
                 {station.provider}
               </span>
               <span className="text-xs text-slate-400">
-                {station.distanceKm} กม. • {station.travelTime || `~${Math.max(2, Math.round(distKm * 1.1))} นาที`}
+                {station.distanceKm != null ? `${station.distanceKm} กม.` : station.province || 'ใกล้คุณ'} •{' '}
+                {station.travelTime || `~${Math.max(2, Math.round(distKm * 1.1))} นาที`}
               </span>
             </div>
             <h2 className="text-base sm:text-lg font-extrabold text-white tracking-tight leading-snug">
@@ -309,7 +316,7 @@ export function StationDetailModal({ station, carData, batteryPct = 80, onClose,
         {/* Walk-in vs Booking Policy & Live Occupancy Banner */}
         <div
           className={`mt-4 p-3.5 rounded-2xl border space-y-2 ${
-            access.availPlugs === 0
+            !access.canEnterImmediately
               ? 'bg-amber-950/35 border-amber-500/40'
               : access.isPureWalkIn
               ? 'bg-emerald-950/40 border-emerald-500/45'
@@ -328,14 +335,20 @@ export function StationDetailModal({ station, carData, batteryPct = 80, onClose,
 
             <span
               className={`px-2.5 py-0.5 rounded-lg text-[10px] font-extrabold whitespace-nowrap ${
-                access.availPlugs === 0
+                !access.canEnterImmediately
                   ? 'bg-amber-500/20 text-amber-300'
                   : access.isPureWalkIn
                   ? 'bg-emerald-500 text-slate-950'
                   : 'bg-cyan-500 text-slate-950'
               }`}
             >
-              {access.availPlugs === 0 ? 'มีคนใช้เต็ม' : access.isPureWalkIn ? 'ไม่ต้องจอง (Walk-in)' : 'เข้าได้เลย / จองได้'}
+              {!access.canEnterImmediately
+                ? honest.liveReport?.status === 'broken'
+                  ? 'แจ้งชำรุด'
+                  : 'มีคนใช้เต็ม'
+                : access.isPureWalkIn
+                ? 'ไม่ต้องจอง (Walk-in)'
+                : 'เข้าได้เลย / จองได้'}
             </span>
           </div>
 
@@ -423,7 +436,7 @@ export function StationDetailModal({ station, carData, batteryPct = 80, onClose,
           <div className="flex items-center justify-between mb-2.5">
             <h3 className="text-sm font-semibold text-white flex items-center gap-1.5">
               <Zap size={16} className="text-emerald-400" />
-              <span>หัวชาร์จทั้งหมดของสถานีนี้ ({station.totalPlugs} ช่อง)</span>
+              <span>หัวชาร์จทั้งหมดของสถานีนี้ ({station.totalPlugs || (station.plugs || []).length || 2} ช่อง)</span>
             </h3>
             <span className="text-[11px] text-cyan-300 font-bold">
               เช็กสถานะสดในแอปค่าย
@@ -431,7 +444,7 @@ export function StationDetailModal({ station, carData, batteryPct = 80, onClose,
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            {station.plugs.map((plug) => {
+            {(station.plugs || []).map((plug) => {
               const isCcs2 = String(plug.type || '').toUpperCase().includes('CCS');
               return (
                 <div
@@ -567,16 +580,16 @@ export function StationDetailModal({ station, carData, batteryPct = 80, onClose,
           <div className="grid grid-cols-2 gap-2 text-slate-300">
             <div className="p-2 rounded-lg bg-slate-900/60">
               <span className="text-slate-400 block text-[10px]">ช่วง On-Peak</span>
-              <span className="font-bold text-white text-sm">{station.pricing.onPeak}</span>
+              <span className="font-bold text-white text-sm">{station.pricing?.onPeak || '7.50 บาท/kWh'}</span>
             </div>
             <div className="p-2 rounded-lg bg-emerald-950/40 border border-emerald-500/30">
               <span className="text-emerald-400 block text-[10px]">ช่วง Off-Peak (ประหยัด)</span>
-              <span className="font-bold text-emerald-300 text-sm">{station.pricing.offPeak}</span>
+              <span className="font-bold text-emerald-300 text-sm">{station.pricing?.offPeak || '4.70 บาท/kWh'}</span>
             </div>
           </div>
           <p className="text-[10px] text-slate-400 mt-2 flex items-center gap-1">
             <Info size={12} className="text-emerald-400 flex-shrink-0" />
-            <span>{station.pricing.note}</span>
+            <span>{station.pricing?.note || 'กรุณาตรวจสอบเรทค่าไฟล่าสุดในแอปค่ายก่อนเริ่มชาร์จ'}</span>
           </p>
         </div>
 
@@ -611,7 +624,7 @@ export function StationDetailModal({ station, carData, batteryPct = 80, onClose,
           <div>
             <p className="font-medium text-white mb-1.5">สิ่งอำนวยความสะดวกในปั๊ม</p>
             <div className="flex flex-wrap gap-1.5">
-              {station.amenities.map((item, idx) => (
+              {(station.amenities || []).map((item, idx) => (
                 <span
                   key={idx}
                   className="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 text-[11px] border border-slate-700/50"

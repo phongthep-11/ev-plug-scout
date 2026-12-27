@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { RotateCcw, Gauge, Bell } from 'lucide-react';
 import { speechService } from '../services/speechService';
 import { buildAiCoPilotCcs2Message } from '../utils/stationStatus';
@@ -20,7 +20,7 @@ export function DriveSimulatorBar({
   const [currentKm, setCurrentKm] = useState(0);
   const [speed, setSpeed] = useState(110);
   const [selectedRouteId, setSelectedRouteId] = useState('south');
-  const [lastAlertedStationId, setLastAlertedStationId] = useState(null);
+  const alertedIdsRef = useRef(new Set());
 
   const activeRoute = SIM_ROUTES.find((r) => r.id === selectedRouteId) || SIM_ROUTES[0];
 
@@ -33,6 +33,7 @@ export function DriveSimulatorBar({
         setCurrentKm((prev) => {
           const nextKm = Math.round((prev + stepKm) * 10) / 10;
           if (nextKm >= 120) {
+            alertedIdsRef.current.clear();
             return 0;
           }
           return nextKm;
@@ -44,17 +45,18 @@ export function DriveSimulatorBar({
     };
   }, [isActive, speed]);
 
-  // Check proximity to stations along the route
+  // Check proximity to stations along the route (at most 1 alert per tick, never ping-pongs)
   useEffect(() => {
-    if (!isActive) return;
+    if (!isActive || !Array.isArray(stations)) return;
 
-    stations.forEach((station) => {
+    for (const station of stations) {
+      if (station.distanceKm == null) continue;
       const remainingDistance = Math.round((station.distanceKm - currentKm) * 10) / 10;
 
-      if (remainingDistance > 0 && remainingDistance <= 2.5 && lastAlertedStationId !== station.id) {
-        setLastAlertedStationId(station.id);
+      if (remainingDistance > 0 && remainingDistance <= 2.5 && !alertedIdsRef.current.has(station.id)) {
+        alertedIdsRef.current.add(station.id);
         const info = buildAiCoPilotCcs2Message(station, remainingDistance);
-        if (!info) return;
+        if (!info) continue;
 
         if (voiceEnabled) {
           speechService.speak(info.speechText);
@@ -69,9 +71,10 @@ export function DriveSimulatorBar({
             remainingDistance
           });
         }
+        break;
       }
-    });
-  }, [currentKm, isActive, stations, lastAlertedStationId, voiceEnabled, onStationAlert]);
+    }
+  }, [currentKm, isActive, stations, voiceEnabled, onStationAlert]);
 
   if (!isActive) return null;
 
@@ -90,7 +93,7 @@ export function DriveSimulatorBar({
           <button
             onClick={() => {
               setCurrentKm(0);
-              setLastAlertedStationId(null);
+              alertedIdsRef.current.clear();
             }}
             title="เริ่มนับระยะใหม่"
             className="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white"
@@ -113,7 +116,7 @@ export function DriveSimulatorBar({
           onChange={(e) => {
             setSelectedRouteId(e.target.value);
             setCurrentKm(0);
-            setLastAlertedStationId(null);
+            alertedIdsRef.current.clear();
           }}
           className="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-white font-semibold focus:outline-none focus:border-amber-400"
         >

@@ -140,27 +140,37 @@ app.post('/api/stations/:id/report', (req, res) => {
 app.post('/api/voice/query', (req, res) => {
   const { query, lat, lng } = req.body;
   const q = (query || '').toLowerCase().trim();
+  const hasCoords = lat != null && lng != null && !Number.isNaN(Number(lat)) && !Number.isNaN(Number(lng));
+
+  const rankedStations = stations
+    .map((s) => ({
+      ...s,
+      distanceKm: hasCoords
+        ? calculateDistanceKm(Number(lat), Number(lng), s.coordinates.lat, s.coordinates.lng)
+        : s.kmMarker
+    }))
+    .sort((a, b) => a.distanceKm - b.distanceKm);
 
   // Find next station on route
-  const nextStation = stations[0];
+  const nextStation = rankedStations[0];
 
   let spokenText = "";
   let targetStation = nextStation;
 
   if (q.includes('ultra') || q.includes('360') || q.includes('เร็วสุด')) {
-    const ultra = stations.find(s => s.powerKw >= 300) || nextStation;
-    spokenText = `สถานีที่ชาร์จเร็วที่สุดคือ ${ultra.name} ระยะทาง ${ultra.kmMarker} กิโลเมตร มีหัวชาร์จ 360 kW ว่าง ${ultra.availablePlugs} จาก ${ultra.totalPlugs} หัวจ่ายครับ`;
+    const ultra = rankedStations.find(s => s.powerKw >= 300) || nextStation;
+    spokenText = `สถานีที่ชาร์จเร็วที่สุดคือ ${ultra.name} ระยะทาง ${ultra.distanceKm} กิโลเมตร มีหัวชาร์จ ${ultra.powerKw} kW ว่าง ${ultra.availablePlugs} จาก ${ultra.totalPlugs} หัวจ่ายครับ`;
     targetStation = ultra;
   } else if (q.includes('ใกล้สุด') || q.includes('หาตู้ว่าง')) {
-    const freeStation = stations.find(s => s.availablePlugs > 0) || nextStation;
-    spokenText = `สถานีที่มีตู้ว่างที่ใกล้ที่สุดคือ ${freeStation.name} ระยะทาง ${freeStation.kmMarker} กิโลเมตร ว่าง ${freeStation.availablePlugs} หัวจ่ายครับ`;
+    const freeStation = rankedStations.find(s => s.availablePlugs > 0) || nextStation;
+    spokenText = `สถานีที่มีตู้ว่างที่ใกล้ที่สุดคือ ${freeStation.name} ระยะทาง ${freeStation.distanceKm} กิโลเมตร ว่าง ${freeStation.availablePlugs} หัวจ่ายครับ`;
     targetStation = freeStation;
   } else {
     // Default check front station
     if (nextStation.availablePlugs > 0) {
-      spokenText = `สถานีข้างหน้าคือ ${nextStation.name} อีก ${nextStation.kmMarker} กิโลเมตร ตอนนี้มีตู้ว่าง ${nextStation.availablePlugs} จาก ${nextStation.totalPlugs} หัวจ่าย กำลังไฟ ${nextStation.power} ครับ ไม่ต้องรอคิว สามารถแวะชาร์จได้เลยครับ`;
+      spokenText = `สถานีข้างหน้าคือ ${nextStation.name} อีก ${nextStation.distanceKm} กิโลเมตร ตอนนี้มีตู้ว่าง ${nextStation.availablePlugs} จาก ${nextStation.totalPlugs} หัวจ่าย กำลังไฟ ${nextStation.power} ครับ ไม่ต้องรอคิว สามารถแวะชาร์จได้เลยครับ`;
     } else {
-      const alt = stations.find(s => s.id !== nextStation.id && s.availablePlugs > 0);
+      const alt = rankedStations.find(s => s.id !== nextStation.id && s.availablePlugs > 0);
       spokenText = `แจ้งเตือนครับ สถานีข้างหน้า ${nextStation.name} ตู้เต็มทั้งหมดและมีคิวรอครับ แนะนำขับต่อไปที่ ${alt ? alt.name : 'สถานีถัดไป'} ซึ่งมีตู้ว่าง ${alt ? alt.availablePlugs : 'หลาย'} หัวจ่ายครับ`;
     }
   }

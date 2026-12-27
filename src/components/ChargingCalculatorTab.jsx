@@ -203,7 +203,7 @@ export function ChargingCalculatorTab({ car, batteryPct, onSaveCarSettings, glob
   const avgBahtPerKm = totalDrivenKmFromLogs > 0 ? (totalLoggedBaht / totalDrivenKmFromLogs).toFixed(2) : '0.75';
   const co2SavedKg = Math.round(totalDrivenKmFromLogs * 0.165 * 10) / 10;
   const treesEquivalent = Math.max(1, Math.round(co2SavedKg / 21));
-  const currentMonthLabel = new Date().toLocaleDateString('th-TH', { month: 'long', year: 'numeric' });
+  const currentMonthLabel = new Date(nowClockMs).toLocaleDateString('th-TH', { month: 'long', year: 'numeric' });
 
   const handleShareMonthlyReport = async () => {
     const reportText = [

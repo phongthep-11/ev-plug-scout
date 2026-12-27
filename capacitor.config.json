@@ -4,6 +4,6 @@
   "webDir": "dist",
   "server": {
     "url": "https://phongthep-11.github.io/ev-plug-scout/",
-    "cleartext": true
+    "cleartext": false
   }
 }

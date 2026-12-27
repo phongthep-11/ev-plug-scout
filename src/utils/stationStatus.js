@@ -1,8 +1,16 @@
 // Smart Occupancy, Booking Policy & Real-Time Tariff Analyzer for Thai EV Charging Networks
 import { getFreshCrowdReport, getCrowdStatusLabelTh } from '../services/crowdReportService';
 
-export const APP_VERSION = 'v4.0.1';
-export const APP_BUILD_LABEL = 'แก้เพลงหยุดหลัง AI พูด (คืนสิทธิ์เสียงอัตโนมัติ) + ซิงก์ 376 ตู้ทั่วไทย';
+export const APP_VERSION = 'v4.0.2';
+export const APP_BUILD_LABEL = 'แก้บั๊กสายด่วน/แผนที่/วางแผนทริป + ซิงก์ตู้ชาร์จทั่วไทยอัตโนมัติ';
+
+// Unified EV Charging Time Estimator (Consistent across StationCard, StationDetailModal & StationCompareModal)
+export function estimateChargeMinutes(stationPowerKw = 120, kwhToAdd = 33.5, maxCarKw = 130) {
+  if (!kwhToAdd || kwhToAdd <= 0) return 0;
+  const kw = Number(stationPowerKw) || 120;
+  const effectiveKw = kw <= 22 ? Math.min(kw, 7.0) : Math.min(kw, maxCarKw) * 0.78;
+  return Math.max(5, Math.round((kwhToAdd / Math.max(1, effectiveKw)) * 60));
+}
 
 const WALK_IN_PURE_PROVIDERS = [
   'PEA VOLTA',
@@ -136,16 +144,23 @@ export function getStationAccessInfo(station) {
 
   const providerUpper = (station.provider || '').toUpperCase();
   const totalPlugs = Math.max(1, station.totalPlugs || 4);
-  const availPlugs = Math.min(totalPlugs, Math.max(0, station.availablePlugs ?? 0));
-  const occupiedPlugs = Math.max(0, totalPlugs - availPlugs);
+  const rawAvailPlugs = Math.min(totalPlugs, Math.max(0, station.availablePlugs ?? 0));
 
   const isPureWalkIn = WALK_IN_PURE_PROVIDERS.some(p => providerUpper.includes(p));
   const supportsAppBooking = BOOKING_SUPPORTED_PROVIDERS.some(p => providerUpper.includes(p));
 
   // 1. Honest Occupancy State (Live crowdsource report if < 2h, otherwise transparent time/network probability)
   const honest = estimateStationFreeChance(station);
-  const liveFullOrBroken =
-    honest.liveReport && (honest.liveReport.status === 'full' || honest.liveReport.status === 'broken');
+  const liveFullOrBroken = Boolean(
+    honest.liveReport && (honest.liveReport.status === 'full' || honest.liveReport.status === 'broken')
+  );
+  const effectiveAvailablePlugs = liveFullOrBroken
+    ? 0
+    : honest.liveReport?.status === 'available'
+    ? Math.max(1, rawAvailPlugs)
+    : rawAvailPlugs;
+  const availPlugs = effectiveAvailablePlugs;
+  const occupiedPlugs = Math.max(0, totalPlugs - availPlugs);
 
   let occupancyState = 'PARTIAL_FREE'; // 'EMPTY_ALL_FREE' | 'PARTIAL_FREE' | 'FULL'
   const occupancyBadgeText = honest.badgeText;
@@ -170,7 +185,7 @@ export function getStationAccessInfo(station) {
   let bookingShortBadge = '';
   let bookingPolicyTitle = '';
   let bookingPolicyDetail = '';
-  const canEnterImmediately = !liveFullOrBroken;
+  const canEnterImmediately = !liveFullOrBroken && effectiveAvailablePlugs > 0;
 
   if (isPureWalkIn) {
     bookingType = 'WALK_IN_PURE';
@@ -206,6 +221,8 @@ export function getStationAccessInfo(station) {
   return {
     totalPlugs,
     availPlugs,
+    effectiveAvailablePlugs,
+    isLiveUnavailable: liveFullOrBroken,
     occupiedPlugs,
     occupancyState,
     occupancyBadgeText,
@@ -263,16 +280,16 @@ export function isStationAheadOnHeading(userLat, userLng, headingDeg, stLat, stL
   return diff <= maxAngleDeg;
 }
 
-// Direct Android App / Play Store Deep Links for All 11 Thai EV Charging Networks
+// Direct Android App / Play Store Deep Links for All Thai EV Charging Networks
 const PROVIDER_ANDROID_APPS = [
   { match: 'PLUZ', appName: 'EV Station PluZ', packageId: 'com.pttor.evstation', webUrl: 'https://www.pttor.com' },
-  { match: 'ON-ION', appName: 'on-ion EV', packageId: 'com.pttor.onion', webUrl: 'https://www.on-ionev.com' },
+  { match: 'ON-ION', appName: 'on-ion EV', packageId: 'com.arunplus.onion', webUrl: 'https://www.onionev.com' },
   { match: 'PEA', appName: 'PEA VOLTA', packageId: 'th.co.pea.peavolta', webUrl: 'https://peavoltaev.pea.co.th' },
   { match: 'VOLTA', appName: 'PEA VOLTA', packageId: 'th.co.pea.peavolta', webUrl: 'https://peavoltaev.pea.co.th' },
   { match: 'ALTERVIM', appName: 'Altervim Super Charge', packageId: 'com.altervim.supercharge', webUrl: 'https://www.altervim.com' },
   { match: 'ELEXA', appName: 'EleXA', packageId: 'com.egat.elexa', webUrl: 'https://www.elexaev.com' },
   { match: 'MEA', appName: 'MEA EV', packageId: 'th.or.mea.meaev', webUrl: 'https://www.mea.or.th' },
-  { match: 'EA', appName: 'EA Anywhere', packageId: 'com.energyabsolute.eaanywhere', webUrl: 'https://www.eaanywhere.com' },
+  { match: 'EA ANYWHERE', appName: 'EA Anywhere', packageId: 'com.energyabsolute.eaanywhere', webUrl: 'https://www.eaanywhere.com' },
   { match: 'SHELL', appName: 'Shell Recharge Asia', packageId: 'com.shell.recharge.asia', webUrl: 'https://www.shell.co.th' },
   { match: 'EVOLT', appName: 'Evolt', packageId: 'th.co.evolt.app', webUrl: 'https://evolt.co.th' },
   { match: 'SHARGE', appName: 'SHARGE', packageId: 'th.co.sharge.app', webUrl: 'https://www.sharge.co.th' },
@@ -280,13 +297,14 @@ const PROVIDER_ANDROID_APPS = [
   { match: 'GWM', appName: 'GWM Thailand', packageId: 'com.gwm.app.th', webUrl: 'https://www.gwm.co.th' },
   { match: 'TESLA', appName: 'Tesla App', packageId: 'com.teslamotors.tesla', webUrl: 'https://www.tesla.com/th_th' },
   { match: 'MG', appName: 'MG i-SMART', packageId: 'com.saicmotor.ismart.th', webUrl: 'https://www.mgcars.com' },
-  { match: 'ON-ION', appName: 'on-ion EV', packageId: 'com.arunplus.onion', webUrl: 'https://www.onionev.com' },
   { match: 'SPARK', appName: 'Spark EV', packageId: 'com.sparkev.app', webUrl: 'https://sparkev.co.th' }
 ];
 
 export function getProviderAppLink(provider = '', fallbackUrl = 'https://www.google.com/maps') {
-  const upper = (provider || '').toUpperCase();
-  const found = PROVIDER_ANDROID_APPS.find((item) => upper.includes(item.match));
+  const upper = (provider || '').toUpperCase().trim();
+  const found =
+    PROVIDER_ANDROID_APPS.find((item) => upper.includes(item.match)) ||
+    (/\bEA\b/.test(upper) ? PROVIDER_ANDROID_APPS.find((item) => item.match === 'EA ANYWHERE') : null);
   if (!found) {
     return {
       appName: provider || 'แอปสถานีชาร์จ',
@@ -297,13 +315,12 @@ export function getProviderAppLink(provider = '', fallbackUrl = 'https://www.goo
     };
   }
   const playStoreUrl = `https://play.google.com/store/apps/details?id=${found.packageId}`;
-  const isAndroid = typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent || '');
   return {
     appName: found.appName,
     packageId: found.packageId,
     playStoreUrl,
-    // On Android S25 Ultra, Google Play URL opens the installed app screen ("Open") or installs directly
-    openUrl: isAndroid ? playStoreUrl : playStoreUrl,
+    // Google Play URL opens the installed app screen ("Open") or installs directly on Android
+    openUrl: playStoreUrl,
     webUrl: found.webUrl
   };
 }
@@ -670,9 +687,21 @@ export const THAILAND_EV_HOTLINES = [
     tip: 'ติดต่อรีเซ็ตตู้ชาร์จและปลดล็อกสายตามสาขาโลตัส/แม็คโคร'
   },
   {
+    id: 'mea',
+    category: 'charger',
+    match: ['MEA'],
+    name: 'MEA EV (กฟน.)',
+    phone: '1130',
+    displayPhone: '1130',
+    hours: '24 ชม.',
+    lineOa: '@MEAthailand',
+    tip: 'ศูนย์บริการการไฟฟ้านครหลวง แจ้งปัญหาตู้ MEA EV ในเขต กทม./นนทบุรี/สมุทรปราการ'
+  },
+  {
     id: 'ea',
     category: 'charger',
-    match: ['EA'],
+    match: ['EA ANYWHERE', 'ENERGY ABSOLUTE'],
+    exactWordMatch: 'EA',
     name: 'EA Anywhere',
     phone: '020266133',
     displayPhone: '02-026-6133',
@@ -701,17 +730,6 @@ export const THAILAND_EV_HOTLINES = [
     hours: '24 ชม.',
     lineOa: '@evolt_th',
     tip: 'ศูนย์ช่วยปลดล็อกหัวชาร์จและตรวจสอบสถานะตู้ตลอด 24 ชม.'
-  },
-  {
-    id: 'mea',
-    category: 'charger',
-    match: ['MEA'],
-    name: 'MEA EV (กฟน.)',
-    phone: '1130',
-    displayPhone: '1130',
-    hours: '24 ชม.',
-    lineOa: '@MEAthailand',
-    tip: 'ศูนย์บริการการไฟฟ้านครหลวง แจ้งปัญหาตู้ MEA EV ในเขต กทม./นนทบุรี/สมุทรปราการ'
   },
   {
     id: 'onion',
@@ -771,11 +789,14 @@ export const THAILAND_EV_HOTLINES = [
 ];
 
 export function getProviderHotline(provider = '') {
-  const upper = String(provider || '').toUpperCase();
+  const upper = String(provider || '').toUpperCase().trim();
   if (!upper) return null;
   return (
     THAILAND_EV_HOTLINES.find(
-      (h) => h.category === 'charger' && h.match.some((key) => upper.includes(key))
+      (h) =>
+        h.category === 'charger' &&
+        (h.match.some((key) => upper.includes(key)) ||
+          (h.exactWordMatch && new RegExp(`\\b${h.exactWordMatch}\\b`).test(upper)))
     ) || null
   );
 }

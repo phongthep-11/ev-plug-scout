@@ -9,7 +9,7 @@ import {
   Award,
   ExternalLink
 } from 'lucide-react';
-import { getStationAccessInfo, getProviderAppLink } from '../utils/stationStatus';
+import { getStationAccessInfo, getProviderAppLink, estimateChargeMinutes } from '../utils/stationStatus';
 
 export function StationCompareModal({
   isOpen,
@@ -21,7 +21,7 @@ export function StationCompareModal({
 }) {
   const defaultAId = initialStationAId || stations[0]?.id || '';
   const defaultBId =
-    stations.find((s) => s.id !== defaultAId && s.availablePlugs > 0)?.id ||
+    stations.find((s) => s.id !== defaultAId && getStationAccessInfo(s).canEnterImmediately)?.id ||
     stations[1]?.id ||
     stations[0]?.id ||
     '';
@@ -37,13 +37,8 @@ export function StationCompareModal({
   const accessA = getStationAccessInfo(stA);
   const accessB = getStationAccessInfo(stB);
 
-  const calcMins30To80 = (st) => {
-    const effKw = Math.min(130, st?.powerKw || 120) * 0.62;
-    return Math.max(25, Math.round((33.5 / effKw) * 60));
-  };
-
-  const minsA = calcMins30To80(stA);
-  const minsB = calcMins30To80(stB);
+  const minsA = estimateChargeMinutes(stA?.powerKw || 120, 33.5, 130);
+  const minsB = estimateChargeMinutes(stB?.powerKw || 120, 33.5, 130);
 
   const costDiff = Math.abs((accessA?.estCost30To80Baht || 0) - (accessB?.estCost30To80Baht || 0));
   const cheaperSide =
@@ -69,7 +64,10 @@ export function StationCompareModal({
   const appB = getProviderAppLink(stB.provider, stB.providerAppUrl);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-sm animate-fade-in"
+      onClick={onClose}
+    >
       <div
         className="w-full max-w-xl bg-[#111726] border border-slate-700/80 rounded-t-3xl sm:rounded-3xl max-h-[92vh] overflow-y-auto shadow-2xl p-4 sm:p-5 text-slate-100 space-y-4"
         onClick={(e) => e.stopPropagation()}

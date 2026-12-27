@@ -2,7 +2,6 @@ import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import {
   RotateCw,
   MapPin,
-  Compass,
   Filter,
   Zap,
   Volume2,
@@ -157,10 +156,12 @@ export function App() {
 
   const getStationPoolForRoute = (routeId) => {
     const customList = loadCustomStationsFromStorage();
+    const liveList = loadCachedLiveStations();
     if (!routeId || routeId === 'all') {
-      return mergeStationCatalogs(ALL_STATIONS_FLAT, loadCachedLiveStations(), customList);
+      return mergeStationCatalogs(ALL_STATIONS_FLAT, liveList, customList);
     }
-    return mergeStationCatalogs(ALL_STATIONS[routeId] || ALL_STATIONS_FLAT, [], customList);
+    const regionalLive = liveList.filter((s) => s.region === routeId);
+    return mergeStationCatalogs(ALL_STATIONS[routeId] || ALL_STATIONS_FLAT, regionalLive, customList);
   };
 
   useEffect(() => {
@@ -360,7 +361,6 @@ export function App() {
   const geoWatchIdRef = useRef(null);
 
   const [selectedRouteId, setSelectedRouteId] = useState('all');
-  const [gpsAccuracy, setGpsAccuracy] = useState(null);
   const [isLocating, setIsLocating] = useState(false);
   const [viewMode, setViewMode] = useState('list'); // 'list' | 'map'
   const [sortBy, setSortBy] = useState('distance'); // 'distance' | 'available' | 'power' | 'price'
@@ -540,7 +540,6 @@ export function App() {
     const coords = { lat, lng, areaName: name, isManual: true };
     userLocationRef.current = coords;
     setUserLocation(coords);
-    setGpsAccuracy(5);
     setIsRealGpsActive(true);
     
     const targetList = getStationPoolForRoute(selectedRouteId);
@@ -562,7 +561,7 @@ export function App() {
     setIsLocating(true);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        const { latitude, longitude, accuracy, speed, heading } = pos.coords;
+        const { latitude, longitude, speed, heading } = pos.coords;
         const coords = {
           lat: latitude,
           lng: longitude,
@@ -571,7 +570,6 @@ export function App() {
         };
         userLocationRef.current = coords;
         setUserLocation(coords);
-        setGpsAccuracy(Math.round(accuracy));
         setIsRealGpsActive(true);
         setIsLocating(false);
 
@@ -602,7 +600,7 @@ export function App() {
 
     geoWatchIdRef.current = navigator.geolocation.watchPosition(
       (pos) => {
-        const { latitude, longitude, accuracy, speed, heading } = pos.coords;
+        const { latitude, longitude, speed, heading } = pos.coords;
         const coords = {
           lat: latitude,
           lng: longitude,
@@ -619,7 +617,6 @@ export function App() {
           userLocationRef.current = next;
           return next;
         });
-        setGpsAccuracy(Math.round(accuracy));
         setIsRealGpsActive(true);
         setIsLocating(false);
 
@@ -645,7 +642,10 @@ export function App() {
   };
 
   useEffect(() => {
-    startGpsTracking();
+    const timer = setTimeout(() => {
+      startGpsTracking();
+    }, 0);
+    return () => clearTimeout(timer);
   }, []);
 
   const handleSelectRoute = (routeId) => {
@@ -684,7 +684,6 @@ export function App() {
       setIsRealGpsActive(false);
       userLocationRef.current = null;
       setUserLocation(null);
-      setGpsAccuracy(null);
       const targetList = getStationPoolForRoute(selectedRouteId);
       setStations(targetList);
       if (voiceEnabled) speechService.speak('ปิดระบบติดตาม GPS ชั่วคราว');
@@ -761,13 +760,6 @@ export function App() {
     }
   };
 
-  const handleOpenLiveGoogleMapsRadar = () => {
-    const area = userLocation?.areaName || '';
-    const q = area ? `สถานีชาร์จรถยนต์ไฟฟ้า EV Charging Station ${area}` : `สถานีชาร์จรถยนต์ไฟฟ้า EV Charging Station ใกล้ฉัน`;
-    const url = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
-    openExternalUrl(url);
-  };
-
   const handleStationAlert = ({ station, title, message, isAvailable = true }) => {
     soundEffects.playAlert();
     showCoPilotAlertToast({
@@ -795,11 +787,12 @@ export function App() {
     setSelectedStation(prev => (prev && prev.id === stationId ? applyReport(prev) : prev));
   };
 
+  void crowdVersion;
   const filteredStations = stations
     .filter(s => {
       const access = getStationAccessInfo(s);
       if (providerFilter !== 'ALL' && s.provider !== providerFilter) return false;
-      if (onlyAvailableFilter && s.availablePlugs === 0) return false;
+      if (onlyAvailableFilter && !access.canEnterImmediately) return false;
       if (emptyOnlyFilter && access.occupancyState !== 'EMPTY_ALL_FREE') return false;
       if (walkInOnlyFilter && !access.isPureWalkIn) return false;
       if (fastOnlyFilter && (s.powerKw || 0) < 150) return false;
@@ -817,7 +810,10 @@ export function App() {
     })
     .sort((a, b) => {
       if (sortBy === 'available') {
-        return (b.availablePlugs || 0) - (a.availablePlugs || 0) || ((a.distanceKm ?? 9999) - (b.distanceKm ?? 9999));
+        return (
+          getStationAccessInfo(b).effectiveAvailablePlugs - getStationAccessInfo(a).effectiveAvailablePlugs ||
+          (a.distanceKm ?? 9999) - (b.distanceKm ?? 9999)
+        );
       }
       if (sortBy === 'power') {
         return (b.powerKw || 0) - (a.powerKw || 0) || ((a.distanceKm ?? 9999) - (b.distanceKm ?? 9999));
@@ -1193,7 +1189,7 @@ export function App() {
                   {customLocQuery.trim().length > 0 && (
                     <div className="max-h-44 overflow-y-auto rounded-xl bg-slate-950 border border-slate-800 divide-y divide-slate-800/70">
                       {[
-                        ...searchLocalThailandPlaces(customLocQuery, userLocation, ALL_STATIONS_FLAT),
+                        ...searchLocalThailandPlaces(customLocQuery, userLocation, stations),
                         ...customLocOnlineResults
                       ]
                         .slice(0, 6)
@@ -1225,7 +1221,7 @@ export function App() {
 
             {/* 2. STREAMLINED HERO CARD: JAECOO 5 EV + NEAREST AVAILABLE CHARGER */}
             {(() => {
-              const nearestFree = stations.find((s) => s.availablePlugs > 0) || stations[0];
+              const nearestFree = stations.find((s) => getStationAccessInfo(s).canEnterImmediately) || stations[0];
               const nearestAccess = getStationAccessInfo(nearestFree);
               return (
                 <div className="p-4 rounded-3xl bg-gradient-to-br from-[#122238] via-[#0e192b] to-[#0a121f] border border-emerald-500/45 shadow-lg space-y-3">
@@ -1667,9 +1663,9 @@ export function App() {
                         </div>
                       </div>
 
-                      {/* 11 EV Charging Networks */}
+                      {/* EV Charging Networks */}
                       <div className="space-y-1.5">
-                        <span className="text-[11px] font-bold text-slate-400 block">4. เลือกเครือข่ายตู้ชาร์จ (11 ค่าย):</span>
+                        <span className="text-[11px] font-bold text-slate-400 block">4. เลือกเครือข่ายตู้ชาร์จ:</span>
                         <div className="flex flex-wrap gap-1.5">
                           <button
                             onClick={() => setProviderFilter('ALL')}
@@ -1690,8 +1686,12 @@ export function App() {
                             { id: 'EA ANYWHERE', label: 'EA Anywhere' },
                             { id: 'SHELL RECHARGE', label: 'Shell Recharge' },
                             { id: 'EVOLT', label: 'Evolt' },
+                            { id: 'ON-ION', label: 'ON-ION' },
                             { id: 'SHARGE', label: 'SHARGE' },
                             { id: 'REVERSHARGER', label: 'RêverSharger' },
+                            { id: 'TESLA SUPERCHARGER', label: 'Tesla' },
+                            { id: 'SPARK EV', label: 'Spark EV' },
+                            { id: 'MG SUPER CHARGE', label: 'MG Charge' },
                             { id: 'GWM HYPERCHARGE', label: 'GWM' }
                           ].map((brand) => (
                             <button
@@ -1830,6 +1830,7 @@ export function App() {
         {activeTab === 'plan' && (
           <Suspense fallback={<TabLoadingFallback />}>
             <RoutePlannerTab
+              stations={stations}
               userLocation={userLocation}
               carData={carData}
               batteryPct={batteryPct}
@@ -1968,7 +1969,7 @@ export function App() {
       <BottomNav
         activeTab={activeTab}
         setActiveTab={setActiveTab}
-        availableCount={stations.filter(s => s.availablePlugs > 0).length}
+        availableCount={stations.filter((s) => getStationAccessInfo(s).canEnterImmediately).length}
       />
     </div>
   );

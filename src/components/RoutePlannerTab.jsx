@@ -76,7 +76,7 @@ const DEFAULT_SAVED_TRIPS = [
   }
 ];
 
-function resolveBestLocalPlace(queryText, userLocation, fallback) {
+function resolveBestLocalPlace(queryText, userLocation, fallback, stationCatalog = NATIONWIDE_STATIONS) {
   if (!queryText) return fallback;
   const q = queryText.trim().toLowerCase();
 
@@ -92,7 +92,7 @@ function resolveBestLocalPlace(queryText, userLocation, fallback) {
     }
   }
 
-  const localMatches = searchLocalThailandPlaces(queryText, userLocation, NATIONWIDE_STATIONS);
+  const localMatches = searchLocalThailandPlaces(queryText, userLocation, stationCatalog);
   if (localMatches.length > 0) {
     return localMatches[0];
   }
@@ -100,7 +100,12 @@ function resolveBestLocalPlace(queryText, userLocation, fallback) {
   return fallback;
 }
 
-export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSelect, onNavigate }) {
+export function RoutePlannerTab({ stations, userLocation, carData, batteryPct = 80, onSelect, onNavigate }) {
+  const stationCatalog = useMemo(
+    () => (Array.isArray(stations) && stations.length > 0 ? stations : NATIONWIDE_STATIONS),
+    [stations]
+  );
+
   const [originPlace, setOriginPlace] = useState(() => {
     if (userLocation && userLocation.lat && userLocation.lng) {
       return {
@@ -201,13 +206,13 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
 
   const resolvedOrigin = useMemo(() => {
     if (originPlace && originText.trim() === originPlace.name.trim()) return originPlace;
-    return resolveBestLocalPlace(originText, userLocation, originPlace);
-  }, [originText, originPlace, userLocation]);
+    return resolveBestLocalPlace(originText, userLocation, originPlace, stationCatalog);
+  }, [originText, originPlace, userLocation, stationCatalog]);
 
   const resolvedDest = useMemo(() => {
     if (destPlace && destText.trim() === destPlace.name.trim()) return destPlace;
-    return resolveBestLocalPlace(destText, userLocation, destPlace);
-  }, [destText, destPlace, userLocation]);
+    return resolveBestLocalPlace(destText, userLocation, destPlace, stationCatalog);
+  }, [destText, destPlace, userLocation, stationCatalog]);
 
   // Fetch Real 2-Point or 3-Point OSRM Highway Route
   useEffect(() => {
@@ -247,7 +252,7 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
     const query =
       activeField === 'origin' ? originText : activeField === 'waypoint' ? waypointText : destText;
     const cleanQ = (query || '').replace(/ตำแหน่งปัจจุบัน.*/, '').trim();
-    const localList = searchLocalThailandPlaces(cleanQ, userLocation, NATIONWIDE_STATIONS);
+    const localList = searchLocalThailandPlaces(cleanQ, userLocation, stationCatalog);
 
     const seen = new Set(localList.map((i) => i.name.toLowerCase()));
     const merged = [...localList];
@@ -261,7 +266,7 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
       }
     }
     return merged.slice(0, 10);
-  }, [activeField, originText, waypointText, destText, onlineSuggestions, userLocation]);
+  }, [activeField, originText, waypointText, destText, onlineSuggestions, userLocation, stationCatalog]);
 
   const handleSelectSuggestion = (field, place) => {
     if (field === 'origin') {
@@ -364,12 +369,14 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
     }
 
     const dLng = destLoc.lng - originLoc.lng;
+    const isHeadingSouth = destLoc.lat < originLoc.lat - 0.15;
     const allCorridorStops = [];
-    for (const st of NATIONWIDE_STATIONS) {
+    for (const st of stationCatalog) {
+      if (!st?.coordinates?.lat || !st?.coordinates?.lng) continue;
       if (oneWayDistanceKm > 60 && (st.id.includes('siamparagon') || st.id.includes('iconsiam'))) continue;
       if (dLng > 0 && st.id === 'east-pluz-motorway-inbound') continue;
       if (dLng < 0 && st.id === 'east-pluz-motorway-outbound') continue;
-      if (!hasWaypoint && destCorridor === 'south' && st.coordinates.lat > originLoc.lat + 0.03) continue;
+      if (!hasWaypoint && destCorridor === 'south' && isHeadingSouth && st.coordinates.lat > originLoc.lat + 0.03) continue;
 
       let bestMatch = null;
       for (const leg of routeLegs) {
@@ -406,13 +413,15 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
     if (allCorridorStops.length === 0) {
       const midLat = (originLoc.lat + destLoc.lat) / 2;
       const midLng = (originLoc.lng + destLoc.lng) / 2;
-      const fallbackList = NATIONWIDE_STATIONS.map((st) => {
-        const distFromStart = Math.round(
-          (calculateHaversineKm(originLoc.lat, originLoc.lng, st.coordinates.lat, st.coordinates.lng) || 20) * 1.2
-        );
-        const distToMid = calculateHaversineKm(midLat, midLng, st.coordinates.lat, st.coordinates.lng) || 999;
-        return { ...st, distFromOrigin: distFromStart, distToMid, isRoofed: stationMatchesAmenity(st, 'roofed') };
-      })
+      const fallbackList = stationCatalog
+        .filter((st) => st?.coordinates?.lat && st?.coordinates?.lng)
+        .map((st) => {
+          const distFromStart = Math.round(
+            (calculateHaversineKm(originLoc.lat, originLoc.lng, st.coordinates.lat, st.coordinates.lng) || 20) * 1.2
+          );
+          const distToMid = calculateHaversineKm(midLat, midLng, st.coordinates.lat, st.coordinates.lng) || 999;
+          return { ...st, distFromOrigin: distFromStart, distToMid, isRoofed: stationMatchesAmenity(st, 'roofed') };
+        })
         .sort((a, b) => a.distToMid - b.distToMid)
         .slice(0, 5)
         .sort((a, b) => a.distFromOrigin - b.distFromOrigin);
@@ -495,7 +504,7 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
       smartStops: curatedStops.length > 0 ? curatedStops : allCorridorStops.slice(0, 3),
       allCorridorStops
     };
-  }, [resolvedOrigin, resolvedDest, realRoadRoute, carData, batteryPct, isRoundTrip, hasWaypoint, waypointPlace, cruiseSpeedKmh, destWeather]);
+  }, [resolvedOrigin, resolvedDest, realRoadRoute, carData, batteryPct, isRoundTrip, hasWaypoint, waypointPlace, cruiseSpeedKmh, destWeather, stationCatalog]);
 
   // Multi-Stop Leg-by-Leg SoC Journey Planner + Plan B Backup Swaps + Live Trip ETA Clock
   const multiStopPlan = useMemo(() => {
@@ -536,17 +545,19 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
     let elapsedMins = 0;
     let fromLabel = (routeCalculation.originLoc?.name || 'ต้นทาง').split(' (')[0];
 
-    for (let legIdx = 0; legIdx < 5; legIdx++) {
+    const MAX_LEGS = 8;
+    for (let legIdx = 0; legIdx < MAX_LEGS; legIdx++) {
       const remKm = Math.max(0, oneWayKm - currentKm);
       const destSocDirect = Math.round(currentSoc - remKm / kmPerPct);
 
-      // Can reach destination directly with comfortable reserve
-      if (destSocDirect >= RESERVE_PCT || remKm <= 25) {
+      // Can reach destination directly with comfortable reserve (or on final leg cap)
+      if (destSocDirect >= RESERVE_PCT || remKm <= 25 || legIdx === MAX_LEGS - 1) {
         const legDriveMins = Math.max(5, Math.round((remKm / oneWayKm) * oneWayMins));
         const arriveDate = new Date(departDate.getTime() + (elapsedMins + legDriveMins) * 60000);
         legs.push({
           legIndex: legIdx,
           isFinalLeg: true,
+          isLowRisk: destSocDirect < 12,
           fromLabel,
           toLabel: (routeCalculation.destLoc?.name || 'ปลายทาง').split(' (')[0],
           legKm: Math.round(remKm),
@@ -605,7 +616,7 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
         const scoreFn = (st) => {
           const distPenalty = Math.abs(st.distFromOrigin - idealKm) * 1.1;
           const kwBonus = Math.min(180, st.powerKw || 120) * 0.45;
-          const freeBonus = (st.availablePlugs || 0) > 0 ? 35 : -20;
+          const freeBonus = getStationAccessInfo(st).canEnterImmediately ? 35 : -20;
           const roofBonus = destWeather?.isRainy && st.isRoofed ? 30 : 0;
           const holidayBonus = festivalMode ? getFestivalQueueProfile(st).holidayScoreBonus : 0;
           return kwBonus + freeBonus + roofBonus + holidayBonus - distPenalty;
@@ -653,8 +664,9 @@ export function RoutePlannerTab({ userLocation, carData, batteryPct = 80, onSele
       const arriveDate = new Date(departDate.getTime() + (elapsedMins + legDriveMins) * 60000);
       const departStopDate = new Date(arriveDate.getTime() + chargeMins * 60000);
       const stopIsOffPeak = travelDayType === 'weekend' ? true : isThailandOffPeakNow(arriveDate);
-      const stopCostOffPeak = Math.round(kwhAdded * 4.7);
-      const stopCostOnPeak = Math.round(kwhAdded * 7.7);
+      const stopAccess = getStationAccessInfo(activeStop);
+      const stopCostOffPeak = Math.round(kwhAdded * (stopAccess?.offPeakBaht || 4.7));
+      const stopCostOnPeak = Math.round(kwhAdded * (stopAccess?.onPeakBaht || 7.7));
       const stopCostBaht = stopIsOffPeak ? stopCostOffPeak : stopCostOnPeak;
       const festivalProfile = getFestivalQueueProfile(activeStop);
       const preBookAdvice = getPreBookSlotAdvice(activeStop, arriveDate);

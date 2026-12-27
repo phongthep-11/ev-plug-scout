@@ -160,17 +160,17 @@ function extractCentroid(geometry) {
 
 function normalizeProvider(tags) {
   const combined = `${tags.operator || ''} ${tags.network || ''} ${tags.brand || ''} ${tags['name:th'] || ''} ${tags.name || ''}`.toUpperCase();
-  if (/PLUZ|PTT|ปตท\.?\s*พลัส|OR\s*EV/.test(combined)) return 'EV STATION PLUZ';
-  if (/PEA\s*VOLTA|VOLTA|การไฟฟ้าส่วนภูมิภาค/.test(combined)) return 'PEA VOLTA';
+  if (/PLUZ|PTT|ปตท\.?\s*พลัส|OR\s*EV|\bEV\s*STATION\b/.test(combined)) return 'EV STATION PLUZ';
+  if (/PEA\s*VOLTA|VOLTA|\bPEA\b|การไฟฟ้าส่วนภูมิภาค/.test(combined)) return 'PEA VOLTA';
   if (/ELEXA|ELEX|EGAT|การไฟฟ้าฝ่ายผลิต/.test(combined)) return 'ELEXA (EGAT)';
   if (/ALTERVIM|อัลเตอร์วิม/.test(combined)) return 'ALTERVIM';
-  if (/EA\s*ANYWHERE|ENERGY\s*ABSOLUTE/.test(combined)) return 'EA ANYWHERE';
+  if (/MEA\s*EV|\bMEA\b|การไฟฟ้านครหลวง/.test(combined)) return 'MEA EV';
+  if (/EA\s*ANYWHERE|ENERGY\s*ABSOLUTE|\bEA\b/.test(combined)) return 'EA ANYWHERE';
   if (/REVERSHARGER|REVER\s*SHARGER|BYD/.test(combined)) return 'REVERSHARGER';
   if (/SHELL\s*RECHARGE|SHELL/.test(combined)) return 'SHELL RECHARGE';
   if (/SHARGE/.test(combined)) return 'SHARGE';
   if (/TESLA/.test(combined)) return 'TESLA SUPERCHARGER';
   if (/MG\s*SUPER\s*CHARGE|MG\s*EV/.test(combined)) return 'MG SUPER CHARGE';
-  if (/MEA\s*EV|การไฟฟ้านครหลวง/.test(combined)) return 'MEA EV';
   if (/EVOLT/.test(combined)) return 'EVOLT';
   if (/GWM|ORA\s*CHARGE/.test(combined)) return 'GWM HYPERCHARGE';
   if (/ON-ION|ONION/.test(combined)) return 'ON-ION';

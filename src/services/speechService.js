@@ -330,9 +330,18 @@ class SpeechService {
   }
 
   generateAnswer(query, stations) {
+    if (!Array.isArray(stations) || stations.length === 0) {
+      return {
+        text: 'ขณะนี้ยังไม่พบข้อมูลสถานีชาร์จในรายการ กรุณาแตะรีเฟรชหรือล้างตัวกรองแล้วลองถามใหม่อีกครั้งครับ',
+        targetStation: null
+      };
+    }
+
     const q = (query || '').toLowerCase().trim();
     const nextStation = stations.find((s) => s.isNextOnRoute) || stations[0];
     const nextAccess = getStationAccessInfo(nextStation);
+    const fmtDist = (st, prefix = 'ห่างไป ') =>
+      st?.distanceKm != null ? `${prefix}${st.distanceKm} กิโลเมตร ` : '';
 
     // Case A: Ask about stuck plug / unlocking CCS2
     if (q.includes('ดึงสาย') || q.includes('ล็อก') || q.includes('ถอดไม่ออก') || q.includes('ฉุกเฉิน')) {
@@ -345,13 +354,15 @@ class SpeechService {
     // Case B: Ask about cheapest electricity rate / Off-Peak right now
     if (q.includes('ถูกสุด') || q.includes('ค่าไฟ') || q.includes('กี่บาท') || q.includes('ออฟพีค') || q.includes('off-peak')) {
       const offPeakNow = isThailandOffPeakNow();
-      const cheapest = [...stations]
-        .filter((s) => s.availablePlugs > 0)
-        .sort((a, b) => getStationAccessInfo(a).currentRateBaht - getStationAccessInfo(b).currentRateBaht)[0] || nextStation;
+      const cheapest =
+        [...stations]
+          .filter((s) => getStationAccessInfo(s).canEnterImmediately)
+          .sort((a, b) => getStationAccessInfo(a).currentRateBaht - getStationAccessInfo(b).currentRateBaht)[0] ||
+        nextStation;
       const cAccess = getStationAccessInfo(cheapest);
       const timeStatus = offPeakNow ? 'ขณะนี้เป็นช่วงเวลา Off-Peak ค่าไฟถูกลงพิเศษครับ' : 'ขณะนี้เป็นช่วงเวลา On-Peak ครับ';
       return {
-        text: `${timeStatus} สถานีที่ว่างและค่าไฟคุ้มที่สุดใกล้พี่นิคคือ ${cheapest.name} ห่างไป ${cheapest.distanceKm} กิโลเมตร เรทตอนนี้ ${cAccess.currentRateBaht} บาทต่อหน่วย ชาร์จ 30 ถึง 80 เปอร์เซ็นต์ใช้เงินประมาณ ${cAccess.estCost30To80Baht} บาท และ${cAccess.bookingShortBadge}ครับ`,
+        text: `${timeStatus} สถานีที่ว่างและค่าไฟคุ้มที่สุดใกล้พี่นิคคือ ${cheapest.name} ${fmtDist(cheapest)}เรทตอนนี้ ${cAccess.currentRateBaht} บาทต่อหน่วย ชาร์จ 30 ถึง 80 เปอร์เซ็นต์ใช้เงินประมาณ ${cAccess.estCost30To80Baht} บาท และ${cAccess.bookingShortBadge}ครับ`,
         targetStation: cheapest
       };
     }
@@ -361,24 +372,27 @@ class SpeechService {
       const withAmenity =
         stations.find(
           (s) =>
-            s.availablePlugs > 0 &&
+            getStationAccessInfo(s).canEnterImmediately &&
             (s.amenities || []).some((a) => a.includes('Amazon') || a.includes('กาแฟ') || a.includes('7-Eleven') || a.includes('ห้องน้ำ'))
         ) || nextStation;
       const aAccess = getStationAccessInfo(withAmenity);
       return {
-        text: `แนะนำแวะพักที่ ${withAmenity.name} ห่างไป ${withAmenity.distanceKm} กิโลเมตร มี${(withAmenity.amenities || []).slice(0, 3).join(' ')} ตอนนี้${aAccess.occupancyBadgeText} และ${aAccess.bookingShortBadge}ครับ`,
+        text: `แนะนำแวะพักที่ ${withAmenity.name} ${fmtDist(withAmenity)}มี${(withAmenity.amenities || []).slice(0, 3).join(' ')} ตอนนี้${aAccess.occupancyBadgeText} และ${aAccess.bookingShortBadge}ครับ`,
         targetStation: withAmenity
       };
     }
 
     // Case 0: Ask about Booking / Walk-in / Nobody there
     if (q.includes('จอง') || q.includes('เข้าได้เลย') || q.includes('มีคนไหม') || q.includes('โล่ง')) {
-      const walkInStations = stations.filter((s) => s.availablePlugs > 0 && getStationAccessInfo(s).isPureWalkIn);
+      const walkInStations = stations.filter((s) => {
+        const acc = getStationAccessInfo(s);
+        return acc.canEnterImmediately && acc.isPureWalkIn;
+      });
       const emptyStations = stations.filter((s) => getStationAccessInfo(s).occupancyState === 'EMPTY_ALL_FREE');
       const target = walkInStations[0] || emptyStations[0] || nextStation;
       const tAccess = getStationAccessInfo(target);
       return {
-        text: `สถานี ${target.name} ห่างไป ${target.distanceKm || 'ไม่กี่'} กิโลเมตร ตอนนี้${tAccess.occupancyBadgeText} และ${tAccess.bookingShortBadge} พี่นิคสามารถขับเข้าไปเสียบสายชาร์จได้เลยครับ`,
+        text: `สถานี ${target.name} ${fmtDist(target)}ตอนนี้${tAccess.occupancyBadgeText} และ${tAccess.bookingShortBadge} พี่นิคสามารถขับเข้าไปเสียบสายชาร์จได้เลยครับ`,
         targetStation: target
       };
     }
@@ -429,7 +443,7 @@ class SpeechService {
       if (ultra) {
         const uAccess = getStationAccessInfo(ultra);
         return {
-          text: `สถานีที่ชาร์จเร็วที่สุดคือ ${ultra.name} ระยะทางอีก ${ultra.distanceKm} กิโลเมตร มีหัวชาร์จ 360 kW ตอนนี้${uAccess.occupancyBadgeText} ${uAccess.bookingShortBadge} ครับ`,
+          text: `สถานีที่ชาร์จเร็วที่สุดคือ ${ultra.name} ${fmtDist(ultra, 'ระยะทางอีก ')}มีหัวชาร์จ ${ultra.powerKw} kW ตอนนี้${uAccess.occupancyBadgeText} ${uAccess.bookingShortBadge} ครับ`,
           targetStation: ultra
         };
       }
@@ -438,7 +452,7 @@ class SpeechService {
     // Case 2: Inquire about next station, front station, or CCS2 charger ahead
     if (q.includes('ข้างหน้า') || q.includes('ถัดไป') || q.includes('ว่างไหม') || q.includes('ปั๊มหน้า') || q.includes('ccs2') || !q) {
       const nextCcs2 = getStationCcs2Status(nextStation);
-      if (nextCcs2.isCcs2Available) {
+      if (nextCcs2.isCcs2Available && nextAccess.canEnterImmediately) {
         const msg = buildAiCoPilotCcs2Message(nextStation);
         return {
           text: msg.speechText,
@@ -446,7 +460,7 @@ class SpeechService {
         };
       } else {
         const altStation = stations.find(
-          (s) => s.id !== nextStation.id && getStationCcs2Status(s).hasCcs2
+          (s) => s.id !== nextStation.id && getStationCcs2Status(s).hasCcs2 && getStationAccessInfo(s).canEnterImmediately
         );
         const altCcs2 = getStationCcs2Status(altStation);
         const altAccess = getStationAccessInfo(altStation);
@@ -455,7 +469,7 @@ class SpeechService {
           : 'แนะนำเปิดแอปค่ายชาร์จเพื่อเช็กสถานะสดของสถานีข้างเคียงครับ';
 
         return {
-          text: `แจ้งเตือนครับ สถานีข้างหน้า ${nextStation.name} อีก ${nextStation.distanceKm} กิโลเมตร ${nextAccess.occupancyBadgeText} ${altText}`,
+          text: `แจ้งเตือนครับ สถานีข้างหน้า ${nextStation.name} ${fmtDist(nextStation, 'อีก ')}${nextAccess.occupancyBadgeText} ${altText}`,
           targetStation: altStation || nextStation
         };
       }
@@ -464,12 +478,12 @@ class SpeechService {
     // Case 3: Nearest available station
     if (q.includes('ใกล้สุด') || q.includes('หาตู้ว่าง')) {
       const available = stations
-        .filter((s) => s.availablePlugs > 0)
-        .sort((a, b) => a.distanceKm - b.distanceKm)[0];
+        .filter((s) => getStationAccessInfo(s).canEnterImmediately)
+        .sort((a, b) => (a.distanceKm ?? 9999) - (b.distanceKm ?? 9999))[0];
       if (available) {
         const aAccess = getStationAccessInfo(available);
         return {
-          text: `สถานีที่มีตู้ว่างที่ใกล้ที่สุดคือ ${available.name} ระยะทาง ${available.distanceKm} กิโลเมตร ตอนนี้${aAccess.occupancyBadgeText} ${aAccess.bookingShortBadge} ครับ`,
+          text: `สถานีที่มีตู้ว่างที่ใกล้ที่สุดคือ ${available.name} ${fmtDist(available, 'ระยะทาง ')}ตอนนี้${aAccess.occupancyBadgeText} ${aAccess.bookingShortBadge} ครับ`,
           targetStation: available
         };
       }
@@ -477,7 +491,7 @@ class SpeechService {
 
     // Default response
     return {
-      text: `ขณะนี้สถานีข้างหน้า ${nextStation.name} ห่างไป ${nextStation.distanceKm} กิโลเมตร ${nextAccess.occupancyBadgeText} ${nextAccess.bookingShortBadge} ครับ`,
+      text: `ขณะนี้สถานีข้างหน้า ${nextStation.name} ${fmtDist(nextStation)}${nextAccess.occupancyBadgeText} ${nextAccess.bookingShortBadge} ครับ`,
       targetStation: nextStation
     };
   }

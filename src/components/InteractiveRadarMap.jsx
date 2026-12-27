@@ -77,21 +77,23 @@ export function InteractiveRadarMap({
 
   const centerLat = userLocation?.lat || 13.8434;
   const centerLng = userLocation?.lng || 100.4034;
+  const initialCenterRef = useRef({ lat: centerLat, lng: centerLng });
 
   const combinedStations = useMemo(() => {
     return [...stations, ...osmStations];
   }, [stations, osmStations]);
 
   const filteredMapStations = useMemo(() => {
+    void tagsVersion;
     return combinedStations.filter((st) => {
       const access = getStationAccessInfo(st);
       if (radarFilter === 'empty' && access.occupancyState !== 'EMPTY_ALL_FREE') return false;
-      if (radarFilter === 'walkin' && (!access.isPureWalkIn || st.availablePlugs <= 0)) return false;
+      if (radarFilter === 'walkin' && (!access.isPureWalkIn || !access.canEnterImmediately)) return false;
       if (radarFilter === 'holiday' && !getFestivalQueueProfile(st).isHiddenGem) return false;
       if (radarFilter === 'fast' && (st.powerKw || 120) < 120) return false;
       return true;
     });
-  }, [combinedStations, radarFilter]);
+  }, [combinedStations, radarFilter, tagsVersion]);
 
   const handleScanOsmNearby = async () => {
     setIsScanningOsm(true);
@@ -121,7 +123,7 @@ export function InteractiveRadarMap({
     if (mapMode !== 'street' || !mapContainerRef.current) return;
 
     const map = L.map(mapContainerRef.current, {
-      center: [centerLat, centerLng],
+      center: [initialCenterRef.current.lat, initialCenterRef.current.lng],
       zoom: 11,
       zoomControl: false,
       attributionControl: false
@@ -203,6 +205,7 @@ export function InteractiveRadarMap({
 
   // Render Nearest 160 Filtered EV Station Pins on Leaflet Map (keeps mobile WebView 60fps even with 1,000+ nationwide stations)
   useEffect(() => {
+    void tagsVersion;
     const layer = markersLayerRef.current;
     const map = mapInstanceRef.current;
     if (!layer || !map || mapMode !== 'street') return;
@@ -220,7 +223,7 @@ export function InteractiveRadarMap({
       if (lat == null || lng == null) return;
 
       const isSelected = activeStation?.id === st.id;
-      const hasFree = (st.availablePlugs || 0) > 0;
+      const hasFree = getStationAccessInfo(st).canEnterImmediately;
       const colors = st.isOsmDiscovered
         ? { bg: '#0284c7', border: '#e0f2fe', text: '#ffffff' }
         : getBrandHexColors(st.provider);
@@ -252,7 +255,7 @@ export function InteractiveRadarMap({
 
       marker.addTo(layer);
     });
-  }, [filteredMapStations, activeStation?.id, mapMode]);
+  }, [filteredMapStations, activeStation, mapMode, tagsVersion]);
 
   const handleRecenterOnCar = () => {
     const map = mapInstanceRef.current;

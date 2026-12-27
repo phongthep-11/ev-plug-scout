@@ -38,7 +38,7 @@ public class MainActivity extends BridgeActivity {
     private final Object audioLock = new Object();
     private boolean hasAudioFocus = false;
     private boolean ttsSpeaking = false;
-    private boolean chimePlaying = false;
+    private int activeChimeCount = 0;
     private String activeUtteranceId = null;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private Runnable focusSafetyReleaseRunnable = null;
@@ -98,7 +98,7 @@ public class MainActivity extends BridgeActivity {
         // Initialize Native Android Thai Text-To-Speech with clean transient car-stereo ducking
         nativeTts = new TextToSpeech(this, status -> {
             if (status == TextToSpeech.SUCCESS) {
-                int res = nativeTts.setLanguage(new Locale("th", "TH"));
+                int res = nativeTts.setLanguage(Locale.forLanguageTag("th-TH"));
                 if (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED) {
                     nativeTts.setSpeechRate(1.02f);
                     nativeTts.setAudioAttributes(navAudioAttrs);
@@ -136,6 +136,8 @@ public class MainActivity extends BridgeActivity {
                                 synchronized (audioLock) {
                                     if (utteranceId != null && utteranceId.equals(activeUtteranceId)) {
                                         ttsSpeaking = false;
+                                        activeUtteranceId = null;
+                                        cancelFocusSafetyTimeoutLocked();
                                         abandonNavAudioFocusIfIdleLocked();
                                     }
                                 }
@@ -160,7 +162,7 @@ public class MainActivity extends BridgeActivity {
             if (utteranceId != null && utteranceId.equals(activeUtteranceId)) {
                 ttsSpeaking = false;
                 activeUtteranceId = null;
-                cancelFocusSafetyTimeout();
+                cancelFocusSafetyTimeoutLocked();
                 abandonNavAudioFocusIfIdleLocked();
             }
         }
@@ -188,7 +190,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void abandonNavAudioFocusIfIdleLocked() {
-        if (ttsSpeaking || chimePlaying || !hasAudioFocus || audioManager == null) return;
+        if (ttsSpeaking || activeChimeCount > 0 || !hasAudioFocus || audioManager == null) return;
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focusRequest != null) {
                 audioManager.abandonAudioFocusRequest(focusRequest);
@@ -203,10 +205,10 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void forceAbandonNavAudioFocus() {
-        cancelFocusSafetyTimeout();
         synchronized (audioLock) {
+            cancelFocusSafetyTimeoutLocked();
             ttsSpeaking = false;
-            chimePlaying = false;
+            activeChimeCount = 0;
             activeUtteranceId = null;
             if (audioManager != null && hasAudioFocus) {
                 try {
@@ -223,15 +225,15 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    private void cancelFocusSafetyTimeout() {
+    private void cancelFocusSafetyTimeoutLocked() {
         if (focusSafetyReleaseRunnable != null) {
             mainHandler.removeCallbacks(focusSafetyReleaseRunnable);
             focusSafetyReleaseRunnable = null;
         }
     }
 
-    private void scheduleFocusSafetyTimeout(String expectedUtteranceId, long delayMs) {
-        cancelFocusSafetyTimeout();
+    private void scheduleFocusSafetyTimeoutLocked(String expectedUtteranceId, long delayMs) {
+        cancelFocusSafetyTimeoutLocked();
         focusSafetyReleaseRunnable = () -> {
             synchronized (audioLock) {
                 if (expectedUtteranceId != null && expectedUtteranceId.equals(activeUtteranceId)) {
@@ -269,7 +271,7 @@ public class MainActivity extends BridgeActivity {
 
                 if (isAlert) {
                     synchronized (audioLock) {
-                        chimePlaying = true;
+                        activeChimeCount++;
                         requestNavAudioFocusLocked();
                     }
                 }
@@ -303,7 +305,7 @@ public class MainActivity extends BridgeActivity {
                 }
                 if (isAlert) {
                     synchronized (audioLock) {
-                        chimePlaying = false;
+                        if (activeChimeCount > 0) activeChimeCount--;
                         abandonNavAudioFocusIfIdleLocked();
                     }
                 }
@@ -342,8 +344,8 @@ public class MainActivity extends BridgeActivity {
                         activeUtteranceId = utteranceId;
                         ttsSpeaking = true;
                         requestNavAudioFocusLocked();
+                        scheduleFocusSafetyTimeoutLocked(utteranceId, safetyMs);
                     }
-                    scheduleFocusSafetyTimeout(utteranceId, safetyMs);
                     int status = nativeTts.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId);
                     if (status == TextToSpeech.ERROR) {
                         onTtsUtteranceFinished(utteranceId);
@@ -372,6 +374,9 @@ public class MainActivity extends BridgeActivity {
                 Intent navIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(uriStr));
                 navIntent.setPackage("com.google.android.apps.maps");
                 navIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                if (navIntent.resolveActivity(getPackageManager()) == null) {
+                    return false;
+                }
                 runOnUiThread(() -> {
                     try {
                         startActivity(navIntent);

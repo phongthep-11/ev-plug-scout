@@ -91,8 +91,25 @@ export function SavedStationsTab({ stations, userLocation, onSelect, onNavigate,
 
   useEffect(() => {
     const onFeedUpdated = () => setLiveFeedMeta(getLiveFeedMeta());
+    const onFavsUpdated = () => {
+      try {
+        const saved = localStorage.getItem('ev_plug_scout_fav_ids');
+        if (saved) setFavIds(JSON.parse(saved));
+      } catch {}
+    };
+    const onMemosUpdated = () => {
+      try {
+        setStationMemos(JSON.parse(localStorage.getItem('ev_plug_scout_station_memos') || '{}'));
+      } catch {}
+    };
     window.addEventListener('ev-live-feed-updated', onFeedUpdated);
-    return () => window.removeEventListener('ev-live-feed-updated', onFeedUpdated);
+    window.addEventListener('ev-favs-updated', onFavsUpdated);
+    window.addEventListener('ev-station-memos-updated', onMemosUpdated);
+    return () => {
+      window.removeEventListener('ev-live-feed-updated', onFeedUpdated);
+      window.removeEventListener('ev-favs-updated', onFavsUpdated);
+      window.removeEventListener('ev-station-memos-updated', onMemosUpdated);
+    };
   }, []);
 
   useEffect(() => {
@@ -107,12 +124,6 @@ export function SavedStationsTab({ stations, userLocation, onSelect, onNavigate,
       window.dispatchEvent(new Event('ev-custom-stations-updated'));
     } catch { }
   }, [customStations]);
-
-  useEffect(() => {
-    try {
-      setStationMemos(JSON.parse(localStorage.getItem('ev_plug_scout_station_memos') || '{}'));
-    } catch {}
-  }, [activeSubMenu, stations]);
 
   const handleNameInputChange = (val) => {
     setNewStationName(val);
@@ -357,7 +368,11 @@ export function SavedStationsTab({ stations, userLocation, onSelect, onNavigate,
     }
   };
 
-  const favoriteStations = [...customStations, ...stations.filter((s) => favIds.includes(s.id))];
+  const customIds = new Set(customStations.map((c) => c.id));
+  const favoriteStations = [
+    ...customStations,
+    ...stations.filter((s) => !customIds.has(s.id) && favIds.includes(s.id))
+  ];
 
   return (
     <div className="space-y-4 pb-24 animate-fade-in text-slate-100">
@@ -564,7 +579,7 @@ export function SavedStationsTab({ stations, userLocation, onSelect, onNavigate,
                 <option value="120">120 kW DC</option>
                 <option value="60">60 kW DC</option>
                 <option value="22">22 kW AC</option>
-                <option value="7">7.4 kW AC</option>
+                <option value="7.4">7.4 kW AC</option>
               </select>
 
               <select
@@ -664,7 +679,7 @@ export function SavedStationsTab({ stations, userLocation, onSelect, onNavigate,
                       <span className="text-emerald-300 font-bold flex items-center gap-1">
                         <span
                           className={`w-2 h-2 rounded-full ${
-                            access.availPlugs > 0 ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
+                            access.canEnterImmediately ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'
                           }`}
                         />
                         <span>{access.occupancyBadgeText}</span>

@@ -38,7 +38,7 @@ export function MyCarTab({ car: initialCar, batteryPct: initialBattery, onSaveCa
     }
   });
 
-  const [batteryPct, setBatteryPct] = useState(() => {
+  const [localBatteryPct, setLocalBatteryPct] = useState(() => {
     if (initialBattery != null) return initialBattery;
     try {
       const saved = localStorage.getItem('ev_plug_scout_battery_pct');
@@ -47,6 +47,8 @@ export function MyCarTab({ car: initialCar, batteryPct: initialBattery, onSaveCa
       return MY_CAR_DATA.batteryCurrentPct || 100;
     }
   });
+  const batteryPct = initialBattery != null ? initialBattery : localBatteryPct;
+  const setBatteryPct = setLocalBatteryPct;
 
   const [saveSuccessMsg, setSaveSuccessMsg] = useState('');
   const [v2lSelected, setV2lSelected] = useState(['ac', 'light']);
@@ -184,6 +186,16 @@ export function MyCarTab({ car: initialCar, batteryPct: initialBattery, onSaveCa
     } catch {}
   };
 
+  // Smart EV Odometer & Maintenance (declared before handlers that reference it)
+  const [odometerKm, setOdometerKm] = useState(() => {
+    try {
+      const saved = localStorage.getItem('ev_plug_scout_odometer_km');
+      return saved ? Number(saved) : 3850;
+    } catch {
+      return 3850;
+    }
+  });
+
   // EV Maintenance & Tire Rotation Service Log
   const [serviceLogs, setServiceLogs] = useState(() => {
     try {
@@ -218,9 +230,10 @@ export function MyCarTab({ car: initialCar, batteryPct: initialBattery, onSaveCa
 
   const handleAddServiceLog = () => {
     if (!newServiceTitle.trim()) return;
+    const nowTs = Date.now();
     const entry = {
-      id: `srv-${Date.now()}`,
-      date: new Date().toISOString().slice(0, 10),
+      id: `srv-${nowTs}`,
+      date: new Date(nowTs).toISOString().slice(0, 10),
       title: newServiceTitle.trim(),
       km: odometerKm,
       costBaht: Math.max(0, Number(newServiceCost) || 0)
@@ -241,16 +254,6 @@ export function MyCarTab({ car: initialCar, batteryPct: initialBattery, onSaveCa
       localStorage.setItem('ev_plug_scout_service_logs', JSON.stringify(updated));
     } catch {}
   };
-
-  // Smart EV Odometer & Maintenance
-  const [odometerKm, setOdometerKm] = useState(() => {
-    try {
-      const saved = localStorage.getItem('ev_plug_scout_odometer_km');
-      return saved ? Number(saved) : 3850;
-    } catch {
-      return 3850;
-    }
-  });
 
   // LFP 100% Monthly BMS Calibration Tracker (Critical for JAECOO 5 EV 67 kWh LFP)
   const [lastLfpCalDate, setLastLfpCalDate] = useState(() => {
@@ -314,7 +317,7 @@ export function MyCarTab({ car: initialCar, batteryPct: initialBattery, onSaveCa
   const INSURER_PRESETS = [
     { name: 'วิริยะประกันภัย', phone: '1557' },
     { name: 'กรุงเทพประกันภัย', phone: '1620' },
-    { name: 'ธนชาตประกันภัย', phone: '1736' },
+    { name: 'ธนชาตประกันภัย', phone: '1519' },
     { name: 'เมืองไทยประกันภัย', phone: '1484' },
     { name: 'ทิพยประกันภัย', phone: '1736' }
   ];

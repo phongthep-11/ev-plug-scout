@@ -8,6 +8,43 @@ const LIVE_FEED_CACHE_KEY = 'ev_plug_scout_live_thailand_feed_v1';
 const CUSTOM_STATIONS_KEY = 'ev_plug_scout_custom_stations';
 const LIVE_FEED_CLOUD_URL = 'https://phongthep-11.github.io/ev-plug-scout/stations-thailand-live.json';
 
+const REGION_PROVINCE_MAP = {
+  bkk: ['กรุงเทพมหานคร', 'นนทบุรี', 'ปทุมธานี', 'สมุทรปราการ', 'สมุทรสาคร', 'สมุทรสงคราม'],
+  west: ['นครปฐม', 'ราชบุรี', 'กาญจนบุรี', 'สุพรรณบุรี'],
+  east: ['ชลบุรี', 'ระยอง', 'จันทบุรี', 'ตราด', 'ฉะเชิงเทรา', 'ปราจีนบุรี', 'สระแก้ว', 'นครนายก'],
+  south: [
+    'เพชรบุรี', 'ประจวบคีรีขันธ์', 'ชุมพร', 'ระนอง', 'สุราษฎร์ธานี', 'พังงา', 'ภูเก็ต',
+    'กระบี่', 'นครศรีธรรมราช', 'ตรัง', 'พัทลุง', 'สงขลา', 'สตูล', 'ปัตตานี', 'ยะลา', 'นราธิวาส'
+  ],
+  northeast: [
+    'นครราชสีมา', 'บุรีรัมย์', 'สุรินทร์', 'ศรีสะเกษ', 'อุบลราชธานี', 'ยโสธร', 'ชัยภูมิ',
+    'อำนาจเจริญ', 'บึงกาฬ', 'หนองบัวลำภู', 'ขอนแก่น', 'อุดรธานี', 'เลย', 'หนองคาย',
+    'มหาสารคาม', 'ร้อยเอ็ด', 'กาฬสินธุ์', 'สกลนคร', 'นครพนม', 'มุกดาหาร'
+  ],
+  north: [
+    'พระนครศรีอยุธยา', 'อ่างทอง', 'ลพบุรี', 'สิงห์บุรี', 'ชัยนาท', 'สระบุรี',
+    'เชียงใหม่', 'ลำพูน', 'ลำปาง', 'อุตรดิตถ์', 'แพร่', 'น่าน', 'พะเยา', 'เชียงราย',
+    'แม่ฮ่องสอน', 'นครสวรรค์', 'อุทัยธานี', 'กำแพงเพชร', 'ตาก', 'สุโขทัย', 'พิษณุโลก', 'พิจิตร', 'เพชรบูรณ์'
+  ]
+};
+
+export function inferStationRegion(province = '', lat = 13.75, lng = 100.5) {
+  const cleanProv = String(province || '').trim();
+  if (cleanProv) {
+    for (const [regionId, list] of Object.entries(REGION_PROVINCE_MAP)) {
+      if (list.some((p) => cleanProv.includes(p) || p.includes(cleanProv))) {
+        return regionId;
+      }
+    }
+  }
+  if (lat < 13.45 && lng < 100.35) return 'south';
+  if (lat < 13.95 && lng >= 100.8) return 'east';
+  if (lat >= 14.3 && lng >= 101.0) return 'northeast';
+  if (lat >= 14.2) return 'north';
+  if (lng < 100.25) return 'west';
+  return 'bkk';
+}
+
 function getProviderThemeByName(provider) {
   const p = String(provider || '').toUpperCase();
   if (p.includes('PLUZ')) {
@@ -16,14 +53,17 @@ function getProviderThemeByName(provider) {
   if (p.includes('PEA') || p.includes('VOLTA')) {
     return { bg: 'bg-purple-950/70', text: 'text-purple-300', border: 'border-purple-600/40', accent: '#a855f7' };
   }
+  if (p.includes('MEA')) {
+    return { bg: 'bg-amber-950/70', text: 'text-amber-300', border: 'border-amber-500/45', accent: '#f59e0b' };
+  }
   if (p.includes('ELEXA') || p.includes('EGAT')) {
     return { bg: 'bg-cyan-950/70', text: 'text-cyan-300', border: 'border-cyan-600/40', accent: '#06b6d4' };
   }
   if (p.includes('ALTERVIM')) {
-    return { bg: 'bg-amber-950/70', text: 'text-amber-300', border: 'border-amber-600/40', accent: '#f59e0b' };
-  }
-  if (p.includes('EA')) {
     return { bg: 'bg-lime-950/70', text: 'text-lime-300', border: 'border-lime-600/40', accent: '#84cc16' };
+  }
+  if (p.includes('EA ANYWHERE') || /\bEA\b/.test(p)) {
+    return { bg: 'bg-blue-950/70', text: 'text-blue-300', border: 'border-blue-500/45', accent: '#3b82f6' };
   }
   if (p.includes('REVER') || p.includes('SHARGE') || p.includes('SHELL')) {
     return { bg: 'bg-rose-950/70', text: 'text-rose-300', border: 'border-rose-600/40', accent: '#f43f5e' };
@@ -64,12 +104,16 @@ export function expandCompactLiveStation(raw) {
   const appLink = getProviderAppLink(provider);
   const plugType = isCcs2 ? 'CCS2' : 'Type 2 AC';
   const powerLabel = `${powerKw} kW ${isCcs2 ? 'DC' : 'AC'}`;
+  const lat = Number(raw.la);
+  const lng = Number(raw.lo);
+  const province = raw.pr || 'ประเทศไทย';
 
   return {
     id: raw.i || `live-${raw.la}-${raw.lo}`,
     isAutoSynced: true,
-    province: raw.pr || 'ประเทศไทย',
-    name: raw.n || `${provider} (${raw.pr || 'TH'})`,
+    region: inferStationRegion(province, lat, lng),
+    province,
+    name: raw.n || `${provider} (${province})`,
     googleMapsQuery: `${raw.n || provider} ${raw.la},${raw.lo}`,
     provider,
     providerTheme: getProviderThemeByName(provider),
@@ -81,8 +125,8 @@ export function expandCompactLiveStation(raw) {
     status: 'available',
     distanceKm: null,
     travelTime: 'รอพิกัด GPS',
-    address: raw.ad || `จ.${raw.pr || 'ประเทศไทย'}`,
-    coordinates: { lat: Number(raw.la), lng: Number(raw.lo) },
+    address: raw.ad || `จ.${province}`,
+    coordinates: { lat, lng },
     plugs: Array.from({ length: totalPlugs }, (_, idx) => ({
       id: idx + 1,
       type: plugType,

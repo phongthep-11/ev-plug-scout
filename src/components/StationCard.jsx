@@ -12,7 +12,8 @@ import {
   getStationAccessInfo,
   STATION_QUICK_TAGS,
   estimateStationFreeChance,
-  getProviderAppLink
+  getProviderAppLink,
+  estimateChargeMinutes
 } from '../utils/stationStatus';
 
 export function StationCard({ station, quickTagIds = [], crowdVersion = 0, onSelect, onNavigate }) {
@@ -32,8 +33,7 @@ export function StationCard({ station, quickTagIds = [], crowdVersion = 0, onSel
       ? STATION_QUICK_TAGS.filter((t) => quickTagIds.includes(t.id))
       : [];
 
-  const effectiveKw = Math.min(130, station.powerKw || 120) * 0.62;
-  const estChargeMin = Math.max(25, Math.round((33.5 / effectiveKw) * 60));
+  const estChargeMin = estimateChargeMinutes(station.powerKw || 120, 33.5, 130);
 
   const isLiveVerified = Boolean(honest.liveReport);
   const statusDotClass =
@@ -68,7 +68,11 @@ export function StationCard({ station, quickTagIds = [], crowdVersion = 0, onSel
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex items-center gap-1.5 flex-wrap">
             <span
-              className={`inline-flex items-center px-2 py-0.5 rounded-lg text-[10px] font-extrabold uppercase border whitespace-nowrap ${station.providerTheme.bg} ${station.providerTheme.text} ${station.providerTheme.border}`}
+              className={`inline-flex items-center px-2 py-0.5 rounded-lg text-[10px] font-extrabold uppercase border whitespace-nowrap ${
+                station.providerTheme?.bg || 'bg-teal-950/70'
+              } ${station.providerTheme?.text || 'text-emerald-300'} ${
+                station.providerTheme?.border || 'border-emerald-600/40'
+              }`}
             >
               {station.provider}
             </span>
